@@ -109,6 +109,7 @@ Drag the divider beside the sidebar, or between the SQL editor and its results, 
 - Click a saved connection to connect with its saved credential. Right-click it to **Edit**, **Delete** or **Clone…**.
 - A clone gets the same settings and a distinct default color. You can keep its password or connection string, which is copied into the clone's own Windows Credential Manager entry.
 - Group connections into folders by setting a folder name.
+- Editing a saved connection renames and recolors its tabs. If the edit changes where it connects (server, database, authentication or user name), connected tabs keep the name and color of the database they are still using and are no longer linked to the saved connection. Offline tabs take the edited connection.
 
 Azure SQL should use its server hostname, encryption enabled and certificate trust disabled, and needs suitable firewall or network rules.
 

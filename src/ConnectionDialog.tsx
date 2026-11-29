@@ -31,7 +31,10 @@ export function ConnectionDialog({
   onConnect: (connection: Connection | string, color?: string) => Promise<void>;
   onClose: () => void;
   usedColors: (string | undefined)[];
-  onProfileSaved: (profile: ConnectionProfile) => void;
+  onProfileSaved: (
+    profile: ConnectionProfile,
+    previous: ConnectionProfile | undefined,
+  ) => void;
 }) {
   const [form, setForm] = useState<Connection>(defaults);
   const [profiles, setProfiles] = useState<ConnectionProfile[]>([]);
@@ -179,6 +182,7 @@ export function ConnectionDialog({
       credentialSourceId: cloneSource?.id,
       color: selectedColor,
     });
+    const previous = profiles.find((item) => item.id === profile.id);
     setProfiles((current) =>
       current.some((item) => item.id === profile.id)
         ? current.map((item) => (item.id === profile.id ? profile : item))
@@ -187,7 +191,7 @@ export function ConnectionDialog({
     setId(profile.id);
     setCloneSource(null);
     setColor(profile.color);
-    onProfileSaved(profile);
+    onProfileSaved(profile, previous);
     setKeepPassword(form.authentication === "sql" || stringMode);
     setForm({ ...profile.connection, password: "", connectionString: "" });
     return profile.id;

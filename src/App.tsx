@@ -58,6 +58,16 @@ const draftsFrom = (scratch: Scratch): Draft[] =>
       draft.color ?? connectionColors[index % connectionColors.length].value,
   }));
 
+// Where a profile connects. A connection string profile stores the values parsed from its string.
+const sameDestination = (
+  a: ConnectionProfile["connection"],
+  b: ConnectionProfile["connection"],
+) =>
+  a.server === b.server &&
+  a.database === b.database &&
+  a.authentication === b.authentication &&
+  (a.username ?? "") === (b.username ?? "");
+
 export default function App() {
   // Read the legacy single SQL draft without rewriting saved work on load.
   const [scratch, setScratch, scratchReady] = useStored<Scratch>("scratch", "");
@@ -257,22 +267,35 @@ export default function App() {
     else if (draft.profileId) void reconnect(draft);
     else setConnectionDialog({ target: draft.id });
   }
-  function updateProfile(profile: ConnectionProfile) {
+  function updateProfile(
+    profile: ConnectionProfile,
+    previous: ConnectionProfile | undefined,
+  ) {
+    // A live session stays on the server it connected to. When the profile now leads somewhere
+    // else, its tab keeps that connection's name and color and leaves the profile, so it is never
+    // labelled as, or reconnected to, a database it is not using. Offline tabs follow the profile.
+    const moved =
+      !!previous && !sameDestination(previous.connection, profile.connection);
+    const label = { name: profile.name, color: profile.color };
     if (drafts.some((draft) => draft.profileId === profile.id))
       setScratch((current) =>
         draftsFrom(current).map((draft) =>
-          draft.profileId === profile.id
-            ? { ...draft, name: profile.name, color: profile.color }
-            : draft,
+          draft.profileId !== profile.id
+            ? draft
+            : moved && sessions[draft.id]
+              ? { ...draft, profileId: null }
+              : { ...draft, ...label },
         ),
       );
     setSessions((current) =>
       Object.fromEntries(
         Object.entries(current).map(([id, session]) => [
           id,
-          session?.profileId === profile.id
-            ? { ...session, name: profile.name, color: profile.color }
-            : session,
+          session?.profileId !== profile.id
+            ? session
+            : moved
+              ? { ...session, profileId: null }
+              : { ...session, ...label },
         ]),
       ),
     );
