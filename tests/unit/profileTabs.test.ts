@@ -50,17 +50,19 @@ function button(scope: ParentNode, text: string) {
 async function click(scope: ParentNode, text: string) {
   await act(async () => button(scope, text).click());
 }
-async function type(label: string, value: string) {
-  const input = [...document.querySelectorAll("dialog label")]
+const input = (label: string) =>
+  [...document.querySelectorAll("dialog label")]
     .find((element) => element.textContent?.trim().startsWith(label))!
     .querySelector("input")!;
+async function type(label: string, value: string) {
+  const field = input(label);
   const setValue = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
     "value",
   )!.set!;
   await act(async () => {
-    setValue.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    setValue.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 const tabNames = () =>
@@ -68,43 +70,46 @@ const tabNames = () =>
     (name) => name.textContent,
   );
 
-it("relabels tabs when only a profile's name changes, but not a live session's tab when its destination changes", async () => {
+const session: Session = {
+  id: "session",
+  name: "Prod",
+  color: "#c0392b",
+  profileId: "p",
+  server: "prod",
+  database: "Sales",
+  serverVersion: "test",
+  catalog: [],
+};
+const tab = (id: string, disconnected = false) => ({
+  id,
+  name: "Prod",
+  color: session.color,
+  profileId: "p",
+  sql: "",
+  ...(disconnected ? { disconnected } : {}),
+});
+
+/** Renders App with one saved profile, answering its connects with `connect`. */
+async function renderApp(
+  drafts: ReturnType<typeof tab>[],
+  connect: () => Promise<Response> = async () => json(session),
+  authentication: "windows" | "connectionString" = "windows",
+) {
   let profile: ConnectionProfile = {
     id: "p",
     name: "Prod",
-    color: "#c0392b",
+    color: session.color!,
     folder: "",
     connection: {
       server: "prod",
       database: "Sales",
-      authentication: "windows",
+      authentication,
       username: "",
       password: null,
       encrypt: true,
       trustServerCertificate: false,
     },
   };
-  const session: Session = {
-    id: "session",
-    name: "Prod",
-    color: profile.color,
-    profileId: "p",
-    server: "prod",
-    database: "Sales",
-    serverVersion: "test",
-    catalog: [],
-  };
-  const drafts = [
-    { id: "live", name: "Prod", color: profile.color, profileId: "p", sql: "" },
-    {
-      id: "offline",
-      name: "Prod",
-      color: profile.color,
-      profileId: "p",
-      sql: "",
-      disconnected: true,
-    },
-  ];
   const savedScratch: { id: string; name: string; profileId?: string }[][] = [];
   vi.stubGlobal(
     "fetch",
@@ -124,58 +129,110 @@ it("relabels tabs when only a profile's name changes, but not a live session's t
           ...profile,
           name: body.name,
           color: body.color,
-          connection: { ...body.connection, password: null },
+          // The server keeps only server, database and user from a connection string;
+          // these tests replace the string with one that has the same three.
+          connection:
+            authentication === "connectionString"
+              ? profile.connection
+              : { ...body.connection, password: null },
         };
         return json(profile);
       }
       if (path === "/api/profiles") return json([profile]);
-      if (path === "/api/profiles/p/connect") return json(session);
+      if (path === "/api/profiles/p/connect") return connect();
       throw new Error(`Unexpected request: ${path}`);
     }),
   );
-  async function edit(changes: Record<string, string>) {
-    await click(host, "Add connection");
-    await act(async () =>
-      host
-        .querySelector(".profile-row")!
-        .dispatchEvent(
-          new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
-        ),
-    );
-    await click(document, "Edit");
-    for (const [label, value] of Object.entries(changes))
-      await type(label, value);
-    await click(host.querySelector("dialog")!, "Save only");
-    await click(host.querySelector("dialog")!, "Cancel");
-  }
-
   await act(async () => root.render(createElement(App)));
+  return savedScratch;
+}
+async function edit(change: () => Promise<void>) {
+  await click(host, "Add connection");
+  await act(async () =>
+    host
+      .querySelector(".profile-row")!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      ),
+  );
+  await click(document, "Edit");
+  await change();
+  await click(host.querySelector("dialog")!, "Save only");
+  await click(host.querySelector("dialog")!, "Cancel");
+}
+const rename = (name: string) => () => type("Connection name", name);
+async function linkedTabs(saved: { id: string; profileId?: string }[][]) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250);
+  });
+  return saved.at(-1)!.map(({ id, profileId }) => ({ id, profileId }));
+}
+
+it("relabels tabs when only a profile's name changes, but not a live session's tab when its destination changes", async () => {
+  const saved = await renderApp([tab("live"), tab("offline", true)]);
   expect(tabNames()).toEqual(["Prod", "Prod"]);
   expect(host.querySelectorAll(".connection-tab .connected")).toHaveLength(1);
 
-  await edit({ "Connection name": "Production" });
+  await edit(rename("Production"));
   expect(tabNames()).toEqual(["Production", "Production"]);
   expect(
     host.querySelector('[role="tabpanel"]:not([hidden]) .connection-card')!
       .textContent,
   ).toContain("Production");
 
-  await edit({ "Connection name": "Dev", Server: "dev" });
+  await edit(async () => {
+    await type("Connection name", "Dev");
+    await type("Server", "dev");
+  });
   expect(tabNames()).toEqual(["Production", "Dev"]);
   // The live tab no longer belongs to the profile, so later saves leave it alone.
-  await edit({ "Connection name": "Development" });
+  await edit(rename("Development"));
   expect(tabNames()).toEqual(["Production", "Development"]);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(250);
-  });
-  expect(
-    savedScratch.at(-1)!.map(({ id, name, profileId }) => ({
-      id,
-      name,
-      profileId,
-    })),
-  ).toEqual([
-    { id: "live", name: "Production", profileId: null },
-    { id: "offline", name: "Development", profileId: "p" },
+  expect(await linkedTabs(saved)).toEqual([
+    { id: "live", profileId: null },
+    { id: "offline", profileId: "p" },
   ]);
+});
+
+it("does not link a reconnect that was in flight while its profile was pointed elsewhere", async () => {
+  let answer!: (response: Response) => void;
+  const saved = await renderApp(
+    [tab("restoring")],
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  expect(host.querySelector(".connection-tab .connected")).toBeNull();
+  await edit(async () => {
+    await type("Connection name", "Dev");
+    await type("Server", "dev");
+  });
+  expect(tabNames()).toEqual(["Dev"]);
+  // The server resolved the profile before the save, so this session is on Prod.
+  await act(async () => answer(json(session)));
+  expect(tabNames()).toEqual(["Prod"]);
+  expect(host.querySelector(".connection-tab .connected")).not.toBeNull();
+  await edit(rename("Development"));
+  expect(tabNames()).toEqual(["Prod"]);
+  expect(await linkedTabs(saved)).toEqual([
+    { id: "restoring", profileId: null },
+  ]);
+});
+
+it("treats a replaced connection string as a new destination even when server and database match", async () => {
+  const saved = await renderApp(
+    [tab("live")],
+    async () => json(session),
+    "connectionString",
+  );
+  await edit(async () => {
+    await act(async () => input("Keep the saved connection string").click());
+    await type("Connection name", "Prod read-only");
+    await type(
+      "Connection string",
+      "Server=prod;Database=Sales;Integrated Security=True;ApplicationIntent=ReadOnly",
+    );
+  });
+  expect(tabNames()).toEqual(["Prod"]);
+  expect(await linkedTabs(saved)).toEqual([{ id: "live", profileId: null }]);
+  await edit(rename("Prod reporting"));
+  expect(tabNames()).toEqual(["Prod"]);
 });

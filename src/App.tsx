@@ -58,16 +58,6 @@ const draftsFrom = (scratch: Scratch): Draft[] =>
       draft.color ?? connectionColors[index % connectionColors.length].value,
   }));
 
-// Where a profile connects. A connection string profile stores the values parsed from its string.
-const sameDestination = (
-  a: ConnectionProfile["connection"],
-  b: ConnectionProfile["connection"],
-) =>
-  a.server === b.server &&
-  a.database === b.database &&
-  a.authentication === b.authentication &&
-  (a.username ?? "") === (b.username ?? "");
-
 export default function App() {
   // Read the legacy single SQL draft without rewriting saved work on load.
   const [scratch, setScratch, scratchReady] = useStored<Scratch>("scratch", "");
@@ -171,16 +161,27 @@ export default function App() {
     setSessions((current) => ({ ...current, [id]: session }));
     clearReconnect(id);
   }
+  // How many saves pointed each profile somewhere else.
+  const retargets = useRef(new Map<string, number>());
+  // A connect still in flight when its profile was pointed elsewhere may have used either destination,
+  // so its tab keeps the label the server returned with it, but is not linked to the profile.
+  async function connectProfile(profileId: string) {
+    const before = retargets.current.get(profileId) ?? 0;
+    const connected = await request<Session>(
+      `/profiles/${profileId}/connect`,
+      {},
+    );
+    return (retargets.current.get(profileId) ?? 0) === before
+      ? connected
+      : { ...connected, profileId: null };
+  }
   async function reconnect(draft: Draft) {
     setReconnects((current) => ({
       ...current,
       [draft.id]: { pending: true, error: "" },
     }));
     try {
-      const connected = await request<Session>(
-        `/profiles/${draft.profileId}/connect`,
-        {},
-      );
+      const connected = await connectProfile(draft.profileId!);
       attachSession(draft.id, {
         ...connected,
         color: connected.color ?? draft.color ?? null,
@@ -236,7 +237,7 @@ export default function App() {
     try {
       const connected =
         typeof connection === "string"
-          ? await request<Session>(`/profiles/${connection}/connect`, {})
+          ? await connectProfile(connection)
           : await request<Session>("/connect", connection);
       const session = {
         ...connected,
@@ -267,15 +268,15 @@ export default function App() {
     else if (draft.profileId) void reconnect(draft);
     else setConnectionDialog({ target: draft.id });
   }
-  function updateProfile(
-    profile: ConnectionProfile,
-    previous: ConnectionProfile | undefined,
-  ) {
+  function updateProfile(profile: ConnectionProfile, moved: boolean) {
     // A live session stays on the server it connected to. When the profile now leads somewhere
     // else, its tab keeps that connection's name and color and leaves the profile, so it is never
     // labelled as, or reconnected to, a database it is not using. Offline tabs follow the profile.
-    const moved =
-      !!previous && !sameDestination(previous.connection, profile.connection);
+    if (moved)
+      retargets.current.set(
+        profile.id,
+        (retargets.current.get(profile.id) ?? 0) + 1,
+      );
     const label = { name: profile.name, color: profile.color };
     if (drafts.some((draft) => draft.profileId === profile.id))
       setScratch((current) =>
