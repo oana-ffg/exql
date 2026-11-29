@@ -54,10 +54,10 @@ public sealed class ConnectionStringTests
             Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(root, "connections.json")));
             var fresh = new ConnectionProfiles(new AppPaths(root));
             fresh.Save(new(id, "Renamed", "Other", profile.Connection, KeepPassword: true));
-            Assert.Equal(secret, new SqlConnectionStringBuilder(Sessions.BuildConnectionString(fresh.Resolve(id))).Password);
+            Assert.Equal(secret, new SqlConnectionStringBuilder(Sessions.BuildConnectionString(fresh.Resolve(id).Connection)).Password);
             fresh.Save(new(id, "Replaced", "Other", Request("Server=localhost;Database=ExqlDemo;Integrated Security=true;TrustServerCertificate=true;")));
-            Assert.True(new SqlConnectionStringBuilder(Sessions.BuildConnectionString(fresh.Resolve(id))).IntegratedSecurity);
-            Assert.DoesNotContain(secret, fresh.Resolve(id).ConnectionString!);
+            Assert.True(new SqlConnectionStringBuilder(Sessions.BuildConnectionString(fresh.Resolve(id).Connection)).IntegratedSecurity);
+            Assert.DoesNotContain(secret, fresh.Resolve(id).Connection.ConnectionString!);
             fresh.Save(new(id, "Fields", "Other", new("localhost", "ExqlDemo", "windows", null, null)));
             Assert.Throws<InputException>(() => WindowsCredentials.Read(id));
         }

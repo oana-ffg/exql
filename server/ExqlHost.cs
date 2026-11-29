@@ -63,7 +63,10 @@ public static class ExqlHost
         app.MapPost("/api/profiles/order", (ReorderProfilesRequest request, ConnectionProfiles profiles) => { profiles.Reorder(request.Ids); return Results.NoContent(); });
         app.MapDelete("/api/profiles/{id}", (string id, ConnectionProfiles profiles) => { profiles.Delete(id); return Results.NoContent(); });
         app.MapPost("/api/profiles/{id}/connect", async (string id, ConnectionProfiles profiles, Sessions sessions, HttpContext context, CancellationToken ct) =>
-            await Connect(profiles.Resolve(id), sessions, context, ct, profiles.Get(id)));
+        {
+            var (profile, connection) = profiles.Resolve(id);
+            return await Connect(connection, sessions, context, ct, profile);
+        });
         app.MapPost("/api/connect", (ConnectionRequest request, Sessions sessions, HttpContext context, CancellationToken ct) => Connect(request, sessions, context, ct));
         static async Task<IResult> Connect(ConnectionRequest request, Sessions sessions, HttpContext context, CancellationToken ct, ConnectionProfile? profile = null)
         {

@@ -104,9 +104,9 @@ public sealed class CredentialTests
             Assert.DoesNotContain(password, JsonSerializer.Serialize(store.List()));
             var fresh = new ConnectionProfiles(new AppPaths(root));
             Assert.Equal(2, fresh.List().Count);
-            Assert.Equal(password, fresh.Resolve(first.Id).Password);
+            Assert.Equal(password, fresh.Resolve(first.Id).Connection.Password);
             fresh.Save(new(first.Id, "Renamed", "Other", connection with { Password = null }, KeepPassword: true));
-            Assert.Equal(password, fresh.Resolve(first.Id).Password);
+            Assert.Equal(password, fresh.Resolve(first.Id).Connection.Password);
             Assert.Equal("Renamed", fresh.List().Single(profile => profile.Id == first.Id).Name);
         }
         finally
