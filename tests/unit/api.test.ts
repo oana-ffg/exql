@@ -29,3 +29,14 @@ it("reports ExQL's own error message for exports", async () => {
     exportText("/sessions/s/export", {}, new AbortController().signal),
   ).rejects.toThrow("Choose CSV or JSON.");
 });
+
+it.each(["null", "[]", '"text"', '{"error":5}', "{}"])(
+  "falls back to the status for the JSON error body %s",
+  async (body) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status: 500 })),
+    );
+    await expect(request("/profiles")).rejects.toThrow("Request failed (500)");
+  },
+);

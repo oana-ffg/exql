@@ -18,11 +18,16 @@ async function send(
     signal,
   });
   if (!response.ok) {
-    // A proxy or crash can answer without ExQL's JSON error body.
-    const error = await response
-      .json()
-      .catch(() => ({ error: `Request failed (${response.status})` }));
-    throw new Error(error.error ?? "Request failed");
+    // A proxy or crash can answer without ExQL's error body, or with other JSON.
+    const body: unknown = await response.json().catch(() => null);
+    throw new Error(
+      typeof body === "object" &&
+        body !== null &&
+        "error" in body &&
+        typeof body.error === "string"
+        ? body.error
+        : `Request failed (${response.status})`,
+    );
   }
   return response;
 }
