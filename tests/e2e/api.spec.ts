@@ -1228,11 +1228,12 @@ test("a trigger's result set does not stand in for the count of saved rows", asy
     databaseName,
     "CREATE TABLE dbo.Audited (Id int NOT NULL PRIMARY KEY, Label nvarchar(50) NULL); INSERT dbo.Audited VALUES (1, N'first');",
   );
-  // Fires for stale updates too, and its own statements count two rows.
-  await execute(
-    databaseName,
+  // Fires for stale updates too, and its own statements count two rows. CREATE TRIGGER must
+  // start its batch, and the observer prefixes SET NOCOUNT ON under Windows authentication.
+  const trigger = await query(
     "CREATE TRIGGER dbo.AuditedChanged ON dbo.Audited AFTER UPDATE AS SELECT 1 AS Audit UNION ALL SELECT 2;",
   );
+  expect(trigger.error).toBeNull();
   const save = (value: string) =>
     api.post(url("/edit"), {
       data: {
