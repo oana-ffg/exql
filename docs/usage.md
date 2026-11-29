@@ -7,6 +7,7 @@
 - Hover over row numbers to select rows. Ctrl+A selects the loaded page.
 - Click a column header to sort. Primary keys break ties. Tables without a primary key have no guaranteed order unless you choose a sort column.
 - Tables and query results display 200 rows per page.
+- CLR types such as `hierarchyid`, `geometry` and `geography` show their serialized bytes in hexadecimal, as in SSMS, in the grid, copies and exports.
 
 ## Structure
 
@@ -41,7 +42,7 @@ Shift+F10 opens a menu from the keyboard. Arrow keys navigate and Escape closes 
 
 Double-click a cell, press Enter or press F2 to edit. **Apply to grid** stages the value. **Save changes** commits the batch in a transaction, and **Discard changes** restores the loaded values. NULL is a separate choice from empty text.
 
-Table edits require a primary key. Views, query results, generated columns and unsupported SQL types are read-only. Original column values, and rowversion when present, detect concurrent changes. A conflict rolls back the complete batch.
+Table edits require a primary key. Views, query results, generated columns and unsupported SQL types, including CLR types, are read-only. Other columns of the same table stay editable. Original column values, and rowversion when present, detect concurrent changes. A conflict rolls back the complete batch.
 
 ## Foreign keys
 

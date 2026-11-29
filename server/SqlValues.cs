@@ -11,12 +11,15 @@ public static class SqlValues
     public static string? Read(SqlDataReader reader, int index)
     {
         if (reader.IsDBNull(index)) return null;
+        // CLR values such as hierarchyid and geography show their serialized bytes, as in SSMS. Reading them
+        // as objects would need the Microsoft.SqlServer.Types assembly, which ExQL does not ship.
+        if (reader.GetColumnSchema()[index].UdtAssemblyQualifiedName is not null) return Hex(reader.GetSqlBytes(index).Value);
         if (reader.GetDataTypeName(index) is "decimal" or "numeric") return reader.GetSqlDecimal(index).ToString();
         // A decimal inside a sql_variant can have more digits than .NET decimal holds.
         if (reader.GetDataTypeName(index) == "sql_variant" && reader.GetSqlValue(index) is SqlDecimal variant) return variant.ToString();
         return reader.GetValue(index) switch
         {
-            byte[] bytes => "0x" + Convert.ToHexString(bytes),
+            byte[] bytes => Hex(bytes),
             DateTime date => DateTimeText(date, reader.GetDataTypeName(index)),
             DateTimeOffset date => date.ToString("o", CultureInfo.InvariantCulture),
             bool value => value ? "true" : "false",
@@ -25,6 +28,7 @@ public static class SqlValues
             object value => value.ToString(),
         };
     }
+    private static string Hex(byte[] bytes) => "0x" + Convert.ToHexString(bytes);
     internal static string DateTimeText(DateTime value, string sqlType) => value.ToString(sqlType switch
     {
         "date" => "yyyy-MM-dd",

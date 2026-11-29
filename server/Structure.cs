@@ -102,8 +102,8 @@ public static class Structure
     internal static string TypeName(DeclaredType type)
     {
         if (type.Vector is { } vector) return $"vector({vector.Dimensions}{(vector.HalfPrecision ? ", float16" : "")})";
-        var qualified = type.Name is null ? null : type.UserDefined ? $"{type.Schema}.{type.Name}" : type.Name;
-        if (type.Assembly) return qualified ?? "hidden CLR type";
+        if (type.Assembly) return AssemblyTypeName(type.Name, type.Schema, type.UserDefined);
+        var qualified = Qualified(type.Name, type.Schema, type.UserDefined);
         var size = type.MaxLength == -1 ? "max" : null;
         var declared = type.BaseName switch
         {
@@ -119,4 +119,12 @@ public static class Structure
         if (!type.Alias) return declared;
         return qualified is null ? $"{declared} (hidden alias type)" : $"{qualified} ({declared})";
     }
+
+    /// <summary>A CLR type such as hierarchyid or dbo.Point, which has no system type underneath.</summary>
+    /// <param name="name">The type's name, or null when this login may not see it.</param>
+    internal static string AssemblyTypeName(string? name, string? schema, bool userDefined) =>
+        Qualified(name, schema, userDefined) ?? "hidden CLR type";
+
+    private static string? Qualified(string? name, string? schema, bool userDefined) =>
+        name is null ? null : userDefined ? $"{schema}.{name}" : name;
 }

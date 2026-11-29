@@ -1027,3 +1027,94 @@ test("sql_variant decimals keep every digit in query results", async () => {
     ["12345678901234567890123456789012345678", "-1.50"],
   ]);
 });
+test("CLR values read as their bytes in pages, query results and exports, and other columns stay editable", async () => {
+  await execute(
+    databaseName,
+    `CREATE TABLE dbo.Places (
+       Id int NOT NULL PRIMARY KEY, Node hierarchyid NULL, Place geography NULL, Label nvarchar(50) NULL);
+     INSERT dbo.Places VALUES
+       (1, hierarchyid::Parse('/1/'), geography::Point(55.6761, 12.5683, 4326), N'Copenhagen'),
+       (2, NULL, NULL, N'Nowhere');`,
+  );
+  // An independent client serializes the same values, as SSMS shows them.
+  const expected = (
+    await rows<Record<string, string | null>>(
+      databaseName,
+      `SELECT CONVERT(nvarchar(10), Id) AS Id,
+         CONVERT(varchar(max), CONVERT(varbinary(max), Node), 1) AS Node,
+         CONVERT(varchar(max), CONVERT(varbinary(max), Place), 1) AS Place, Label
+       FROM dbo.Places ORDER BY Id`,
+    )
+  ).map((row) => [row.Id, row.Node ?? null, row.Place ?? null, row.Label]);
+  expect(expected[0][1]).toMatch(/^0x[0-9A-F]+$/);
+  expect(expected[1]).toEqual(["2", null, null, "Nowhere"]);
+
+  const request = tableRequest("Places");
+  const data = await page(request);
+  expect(data.rows).toEqual(expected);
+  expect(
+    data.columns.map(({ name, type, editable }) => [name, type, editable]),
+  ).toEqual([
+    ["Id", "int", true],
+    ["Node", "hierarchyid", false],
+    ["Place", "geography", false],
+    ["Label", "nvarchar", true],
+  ]);
+
+  const result = await query("SELECT * FROM dbo.Places ORDER BY Id;");
+  expect(result.error).toBeNull();
+  expect(result.results[0].page.rows).toEqual(expected);
+  expect(result.results[0].columns[1].type).toMatch(/hierarchyid$/);
+  for (const body of [
+    { table: request, format: "json" },
+    { resultId: result.results[0].id, format: "json" },
+  ]) {
+    const exported = await api.post(url("/export"), { data: body });
+    expect(exported.ok(), await exported.text()).toBe(true);
+    expect(await exported.json()).toEqual(
+      expected.map(([Id, Node, Place, Label]) => ({
+        Id: Number(Id),
+        Node,
+        Place,
+        Label,
+      })),
+    );
+  }
+  const csv = await api.post(url("/export"), {
+    data: { table: request, format: "csv" },
+  });
+  expect(normalizeCsv(await csv.text())).toBe(
+    csvForRows(
+      expected.map(([Id, Node, Place, Label]) => ({ Id, Node, Place, Label })),
+    ),
+  );
+
+  const original = Object.fromEntries(
+    data.columns.map((column, i) => [column.name, data.rows[0][i]]),
+  );
+  const edit = await api.post(url("/edit"), {
+    data: {
+      schema: "dbo",
+      table: "Places",
+      rows: [{ original, changes: [{ column: "Label", value: "København" }] }],
+    },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  expect(
+    await rows(databaseName, "SELECT Label FROM dbo.Places WHERE Id=1"),
+  ).toEqual([{ Label: "København" }]);
+  const readOnly = await api.post(url("/edit"), {
+    data: {
+      schema: "dbo",
+      table: "Places",
+      rows: [
+        {
+          original: { ...original, Label: "København" },
+          changes: [{ column: "Node", value: "0x58" }],
+        },
+      ],
+    },
+  });
+  expect(readOnly.status()).toBe(400);
+  expect(await readOnly.json()).toEqual({ error: "This column is read-only." });
+});

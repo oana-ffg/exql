@@ -32,8 +32,13 @@ public static class Database
                 WHERE i.object_id=c.object_id AND i.is_primary_key=1 AND ic.column_id=c.column_id) THEN 1 ELSE 0 END AS bit),
               CAST(CASE WHEN c.is_identity=1 OR c.is_computed=1 OR c.generated_always_type<>0 OR o.type='V' THEN 0 ELSE 1 END AS bit),
               CAST(CASE WHEN c.is_identity=1 OR c.is_computed=1 OR c.generated_always_type<>0 OR c.system_type_id=189 THEN 1 ELSE 0 END AS bit),
-              c.collation_name
+              c.collation_name,
+              -- Every CLR type has system_type_id 240, which no system type row describes, so TYPE_NAME is NULL.
+              CAST(CASE WHEN c.system_type_id=240 THEN 1 ELSE 0 END AS bit), t.name, SCHEMA_NAME(t.schema_id),
+              ISNULL(t.is_user_defined, CAST(1 AS bit))
             FROM sys.columns c JOIN sys.objects o ON o.object_id=c.object_id JOIN sys.schemas s ON s.schema_id=o.schema_id
+            -- A login may see a table but not a user-defined type it uses; built-in types are always visible.
+            LEFT JOIN sys.types t ON t.user_type_id=c.user_type_id
             WHERE s.name=@schema AND o.name=@table AND o.type IN ('U','V') ORDER BY c.column_id
             """;
         await using var command = new SqlCommand(sql, connection, transaction);
@@ -43,8 +48,9 @@ public static class Database
         List<Column> columns = [];
         while (await reader.ReadAsync(ct))
         {
-            var type = reader.GetString(1);
-            columns.Add(new(reader.GetString(0), type, reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4) && EditableTypes.Contains(type), reader.GetBoolean(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
+            string? Text(int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
+            var type = reader.GetBoolean(7) ? Structure.AssemblyTypeName(Text(8), Text(9), reader.GetBoolean(10)) : reader.GetString(1);
+            columns.Add(new(reader.GetString(0), type, reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4) && EditableTypes.Contains(type), reader.GetBoolean(5), Text(6)));
         }
         if (columns.Count == 0) throw new InputException("Table or view was not found, or is not accessible.", 404);
         if (!columns.Any(c => c.PrimaryKey)) return columns.Select(c => c with { Editable = false }).ToList();
