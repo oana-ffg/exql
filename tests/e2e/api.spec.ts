@@ -637,6 +637,26 @@ test("result set limits apply across GO batches and repetitions", async () => {
   }
 });
 
+test("reaching the result set limit stops the rest of the batch at once", async () => {
+  const started = Date.now();
+  const response = await api.post(url("/query"), {
+    data: {
+      // Small results stay in SQL Server's output buffer until it fills or the batch ends.
+      // NOWAIT sends them now, so ExQL meets the 31st while the server is still waiting.
+      sql:
+        "SELECT 1 AS Value;\n".repeat(31) +
+        "RAISERROR('', 0, 1) WITH NOWAIT;\nWAITFOR DELAY '00:00:30';\nINSERT dbo.CommandLog VALUES (1, N'after the limit');",
+    },
+  });
+  expect(response.status()).toBe(200);
+  const partial: QueryResponse = await response.json();
+  expect(partial.error).toContain("at most 30 result sets");
+  expect(partial.results).toHaveLength(30);
+  // Draining the reader instead would wait out the delay and then insert.
+  expect(Date.now() - started).toBeLessThan(15_000);
+  expect(await rows(databaseName, "SELECT * FROM dbo.CommandLog")).toEqual([]);
+});
+
 test("a failed GO repetition stops further repetitions and batches", async () => {
   const response = await api.post(url("/query"), {
     data: {
@@ -1025,5 +1045,256 @@ test("sql_variant decimals keep every digit in query results", async () => {
   expect(response.error).toBeNull();
   expect(response.results[0].page.rows).toEqual([
     ["12345678901234567890123456789012345678", "-1.50"],
+  ]);
+});
+test("CLR values read as their bytes in pages, query results and exports, and other columns stay editable", async () => {
+  await execute(
+    databaseName,
+    `CREATE TABLE dbo.Places (
+       Id int NOT NULL PRIMARY KEY, Node hierarchyid NULL, Place geography NULL, Label nvarchar(50) NULL);
+     INSERT dbo.Places VALUES
+       (1, hierarchyid::Parse('/1/'), geography::Point(55.6761, 12.5683, 4326), N'Copenhagen'),
+       (2, NULL, NULL, N'Nowhere');`,
+  );
+  // An independent client serializes the same values, as SSMS shows them.
+  const expected = (
+    await rows<Record<string, string | null>>(
+      databaseName,
+      `SELECT CONVERT(nvarchar(10), Id) AS Id,
+         CONVERT(varchar(max), CONVERT(varbinary(max), Node), 1) AS Node,
+         CONVERT(varchar(max), CONVERT(varbinary(max), Place), 1) AS Place, Label
+       FROM dbo.Places ORDER BY Id`,
+    )
+  ).map((row) => [row.Id, row.Node ?? null, row.Place ?? null, row.Label]);
+  expect(expected[0][1]).toMatch(/^0x[0-9A-F]+$/);
+  expect(expected[1]).toEqual(["2", null, null, "Nowhere"]);
+
+  const request = tableRequest("Places");
+  const data = await page(request);
+  expect(data.rows).toEqual(expected);
+  expect(
+    data.columns.map(({ name, type, editable }) => [name, type, editable]),
+  ).toEqual([
+    ["Id", "int", true],
+    ["Node", "hierarchyid", false],
+    ["Place", "geography", false],
+    ["Label", "nvarchar", true],
+  ]);
+
+  const result = await query("SELECT * FROM dbo.Places ORDER BY Id;");
+  expect(result.error).toBeNull();
+  expect(result.results[0].page.rows).toEqual(expected);
+  expect(result.results[0].columns[1].type).toMatch(/hierarchyid$/);
+  for (const body of [
+    { table: request, format: "json" },
+    { resultId: result.results[0].id, format: "json" },
+  ]) {
+    const exported = await api.post(url("/export"), { data: body });
+    expect(exported.ok(), await exported.text()).toBe(true);
+    expect(await exported.json()).toEqual(
+      expected.map(([Id, Node, Place, Label]) => ({
+        Id: Number(Id),
+        Node,
+        Place,
+        Label,
+      })),
+    );
+  }
+  const csv = await api.post(url("/export"), {
+    data: { table: request, format: "csv" },
+  });
+  expect(normalizeCsv(await csv.text())).toBe(
+    csvForRows(
+      expected.map(([Id, Node, Place, Label]) => ({ Id, Node, Place, Label })),
+    ),
+  );
+
+  // What docs/usage.md promises for these columns, and what it says still fails.
+  const ids = async (body: TableRequest) => {
+    const response = await api.post(url("/table"), { data: body });
+    return response.ok()
+      ? ((await response.json()) as GridResult).rows.map((row) => row[0])
+      : response.status();
+  };
+  expect(
+    await ids({
+      ...request,
+      filters: [{ column: "Node", operator: "is null", value: "" }],
+    }),
+  ).toEqual(["2"]);
+  expect(
+    await ids({
+      ...request,
+      filters: [{ column: "Place", operator: "is not null", value: "" }],
+    }),
+  ).toEqual(["1"]);
+  expect(await ids({ ...request, sort: "Node" })).toEqual(["2", "1"]);
+  for (const column of ["Node", "Place"])
+    expect(
+      await ids({
+        ...request,
+        filters: [{ column, operator: "=", value: expected[0][1]! }],
+      }),
+    ).toBe(400);
+  expect(await ids({ ...request, sort: "Place" })).toBe(400);
+
+  const original = Object.fromEntries(
+    data.columns.map((column, i) => [column.name, data.rows[0][i]]),
+  );
+  const edit = await api.post(url("/edit"), {
+    data: {
+      schema: "dbo",
+      table: "Places",
+      rows: [{ original, changes: [{ column: "Label", value: "København" }] }],
+    },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  expect(
+    await rows(databaseName, "SELECT Label FROM dbo.Places WHERE Id=1"),
+  ).toEqual([{ Label: "København" }]);
+  const readOnly = await api.post(url("/edit"), {
+    data: {
+      schema: "dbo",
+      table: "Places",
+      rows: [
+        {
+          original: { ...original, Label: "København" },
+          changes: [{ column: "Node", value: "0x58" }],
+        },
+      ],
+    },
+  });
+  expect(readOnly.status()).toBe(400);
+  expect(await readOnly.json()).toEqual({ error: "This column is read-only." });
+});
+test("vector values read as their numbers and leave other columns editable on SQL Server 2025 and later", async () => {
+  test.skip(
+    Number(session.serverVersion.split(".")[0]) < 17,
+    "The vector type needs SQL Server 2025.",
+  );
+  await execute(
+    databaseName,
+    `CREATE TABLE dbo.Vectors (Id int NOT NULL PRIMARY KEY, Embedding vector(3) NULL, Label nvarchar(50) NULL);
+     INSERT dbo.Vectors VALUES (1, '[1, 2.5, -3]', N'first'), (2, NULL, N'second');`,
+  );
+  const request = tableRequest("Vectors");
+  const data = await page(request);
+  expect(
+    data.columns.map(({ name, type, editable }) => [name, type, editable]),
+  ).toEqual([
+    ["Id", "int", true],
+    ["Embedding", "vector", false],
+    ["Label", "nvarchar", true],
+  ]);
+  // The exact number format is the driver's; the values must be the stored ones.
+  const embeddings = (grid: GridResult, column = 1) =>
+    grid.rows.map((row) => row[column] && JSON.parse(row[column]));
+  expect(embeddings(data)).toEqual([[1, 2.5, -3], null]);
+  const status = async (body: TableRequest) =>
+    (await api.post(url("/table"), { data: body })).status();
+  const nulls = await page({
+    ...request,
+    filters: [{ column: "Embedding", operator: "is null", value: "" }],
+  });
+  expect(nulls.rows.map((row) => row[0])).toEqual(["2"]);
+  expect(await status({ ...request, sort: "Embedding" })).toBe(400);
+  expect(
+    await status({
+      ...request,
+      filters: [{ column: "Embedding", operator: "=", value: "[1,2.5,-3]" }],
+    }),
+  ).toBe(400);
+  const result = await query("SELECT Embedding FROM dbo.Vectors ORDER BY Id;");
+  expect(result.error).toBeNull();
+  expect(embeddings(result.results[0].page, 0)).toEqual([[1, 2.5, -3], null]);
+
+  const original = Object.fromEntries(
+    data.columns.map((column, i) => [column.name, data.rows[0][i]]),
+  );
+  const edit = await api.post(url("/edit"), {
+    data: {
+      schema: "dbo",
+      table: "Vectors",
+      rows: [{ original, changes: [{ column: "Label", value: "edited" }] }],
+    },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  const [saved] = await rows<{ Label: string; Embedding: string }>(
+    databaseName,
+    "SELECT Label, CAST(Embedding AS nvarchar(max)) AS Embedding FROM dbo.Vectors WHERE Id=1",
+  );
+  expect(saved.Label).toBe("edited");
+  expect(JSON.parse(saved.Embedding)).toEqual([1, 2.5, -3]);
+});
+test("tables keyed by a type a save cannot compare exactly are read-only", async () => {
+  await execute(
+    databaseName,
+    `CREATE TABLE dbo.Tree (Node hierarchyid NOT NULL PRIMARY KEY, Label nvarchar(50) NULL);
+     INSERT dbo.Tree VALUES (hierarchyid::Parse('/'), N'root');
+     CREATE TABLE dbo.VariantKeys (Id sql_variant NOT NULL PRIMARY KEY, Label nvarchar(50) NULL);
+     INSERT dbo.VariantKeys VALUES (CAST(1 AS int), N'one');`,
+  );
+  for (const [name, label] of [
+    ["Tree", "root"],
+    ["VariantKeys", "one"],
+  ]) {
+    const data = await page(tableRequest(name));
+    expect(data.columns.map((column) => column.editable)).toEqual([
+      false,
+      false,
+    ]);
+    const response = await api.post(url("/edit"), {
+      data: {
+        schema: "dbo",
+        table: name,
+        rows: [
+          {
+            original: Object.fromEntries(
+              data.columns.map((column, i) => [column.name, data.rows[0][i]]),
+            ),
+            changes: [{ column: "Label", value: "edited" }],
+          },
+        ],
+      },
+    });
+    expect(response.status()).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "This column is read-only.",
+    });
+    expect(await rows(databaseName, `SELECT Label FROM dbo.${name}`)).toEqual([
+      { Label: label },
+    ]);
+  }
+});
+test("a trigger's result set does not stand in for the count of saved rows", async () => {
+  await execute(
+    databaseName,
+    "CREATE TABLE dbo.Audited (Id int NOT NULL PRIMARY KEY, Label nvarchar(50) NULL); INSERT dbo.Audited VALUES (1, N'first');",
+  );
+  // Fires for stale updates too, and its own statements count two rows. CREATE TRIGGER must
+  // start its batch, and the observer prefixes SET NOCOUNT ON under Windows authentication.
+  const trigger = await query(
+    "CREATE TRIGGER dbo.AuditedChanged ON dbo.Audited AFTER UPDATE AS SELECT 1 AS Audit UNION ALL SELECT 2;",
+  );
+  expect(trigger.error).toBeNull();
+  const save = (value: string) =>
+    api.post(url("/edit"), {
+      data: {
+        schema: "dbo",
+        table: "Audited",
+        rows: [
+          {
+            original: { Id: "1", Label: "first" },
+            changes: [{ column: "Label", value }],
+          },
+        ],
+      },
+    });
+  const saved = await save("second");
+  expect(saved.status(), await saved.text()).toBe(200);
+  const stale = await save("stale");
+  expect(stale.status(), await stale.text()).toBe(409);
+  expect(await rows(databaseName, "SELECT Label FROM dbo.Audited")).toEqual([
+    { Label: "second" },
   ]);
 });

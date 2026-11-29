@@ -57,6 +57,14 @@ public static class QueryStore
                                         new(columns, snapshot.Preview, snapshot.Result.RowCount > PageSize, snapshot.Result.RowCount)));
                                 } while (await reader.NextResultAsync(ct));
                             }
+                            catch (Exception error) when (error is not SqlException)
+                            {
+                                // Disposing an open reader would read every remaining row and result set, letting
+                                // the rest of the batch run after ExQL stopped reading, for example at its own limits
+                                // or when a snapshot cannot be written. SQL Server decides what follows its own errors.
+                                command.Cancel();
+                                throw;
+                            }
                             finally
                             {
                                 if (reader.RecordsAffected >= 0) affected = Math.Max(0, affected) + reader.RecordsAffected;

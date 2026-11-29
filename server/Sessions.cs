@@ -11,8 +11,15 @@ public sealed class DatabaseSession(string connectionString, string? page = null
     public Dictionary<string, StoredResult> Results { get; } = [];
     public void ClearResults()
     {
-        foreach (var result in Results.Values) File.Delete(result.Path);
+        // One file that cannot be deleted must not leave the others behind.
+        List<Exception> failures = [];
+        foreach (var result in Results.Values)
+        {
+            try { File.Delete(result.Path); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failures.Add(error); }
+        }
         Results.Clear();
+        if (failures.Count > 0) throw new AggregateException("Query result files could not be deleted.", failures);
     }
     public void Dispose() => ClearResults();
 }
@@ -29,7 +36,7 @@ public sealed class Sessions : IDisposable
     /// Makes a page load the owner of the workspace and retires the sessions of earlier ones.
     /// A reload can leave sessions nothing can reach, including connects it interrupted.
     /// </summary>
-    public async Task Claim(string? page, CancellationToken ct)
+    public async Task Claim(string? page)
     {
         if (page is null) return;
         List<DatabaseSession> retired = [];
@@ -40,13 +47,16 @@ public sealed class Sessions : IDisposable
             foreach (var (id, session) in sessions)
                 if (session.Page is not null && sessions.TryRemove(id, out _)) retired.Add(session);
         }
+        List<Exception> failures = [];
         foreach (var session in retired)
         {
-            // An operation in progress may still be using its result files.
-            await session.Gate.WaitAsync(ct);
-            try { session.Dispose(); }
+            // An operation in progress may still be using its result files. This waits even if the claiming
+            // request is cancelled, because nothing else owns these sessions any more to delete their files.
+            await session.Gate.WaitAsync();
+            try { Dispose(session, failures); }
             finally { session.Gate.Release(); }
         }
+        ThrowIfAny(failures);
     }
 
     public string Add(string connectionString, string? page = null)
@@ -66,7 +76,22 @@ public sealed class Sessions : IDisposable
     {
         if (sessions.TryRemove(id, out var session)) session.Dispose();
     }
-    public void Dispose() { foreach (var session in sessions.Values) session.Dispose(); }
+    public void Dispose()
+    {
+        List<Exception> failures = [];
+        foreach (var session in sessions.Values) Dispose(session, failures);
+        ThrowIfAny(failures);
+    }
+    // Every session is disposed before failures are reported, because nothing else would delete their files.
+    private static void Dispose(DatabaseSession session, List<Exception> failures)
+    {
+        try { session.Dispose(); }
+        catch (AggregateException error) { failures.AddRange(error.InnerExceptions); }
+    }
+    private static void ThrowIfAny(List<Exception> failures)
+    {
+        if (failures.Count > 0) throw new AggregateException("Query result files of closed sessions could not be deleted.", failures);
+    }
 
     public static string BuildConnectionString(ConnectionRequest request)
     {

@@ -236,6 +236,42 @@ test("SQL editor commits mutations and Ctrl+Enter executes only its selection", 
   ).toBeVisible();
 });
 
+test("leaving the SQL editor forgets its selection, so Run executes the whole visible script", async ({
+  page,
+}) => {
+  const panel = page.getByRole("tabpanel");
+  await panel
+    .getByRole("button", { name: "New query SQL", exact: true })
+    .click();
+  const editor = panel.locator(".cm-content");
+  await editor.fill(
+    "INSERT dbo.CommandLog VALUES(1,N'first line');\nINSERT dbo.CommandLog VALUES(2,N'second line');",
+  );
+  await editor.press("Control+Home");
+  await editor.press("Shift+End");
+  await expect(
+    panel.getByRole("button", { name: /^Run selection/ }),
+  ).toBeVisible();
+  await openTable(page);
+  await panel
+    .locator(".tab-bar")
+    .getByRole("button", { name: "SQL query", exact: true })
+    .click();
+  const run = panel.getByRole("button", { name: /^Run SQL/ });
+  await expect(run).toBeVisible();
+  const response = page.waitForResponse((response) =>
+    response.url().endsWith("/query"),
+  );
+  await run.click();
+  expect((await response).ok()).toBe(true);
+  expect(
+    await rows(databaseName, "SELECT * FROM dbo.CommandLog ORDER BY Id"),
+  ).toEqual([
+    { Id: 1, Message: "first line" },
+    { Id: 2, Message: "second line" },
+  ]);
+});
+
 test("an error after a committed statement reports failure and preserves the earlier commit", async ({
   page,
 }) => {

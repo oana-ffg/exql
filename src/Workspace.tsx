@@ -939,13 +939,19 @@ export function Workspace({
                     match={match}
                     onMatch={setMatch}
                     onChange={(next) => {
-                      setFilters(next);
-                      if (!next.length && tableRequest?.filters.length)
-                        void loadTable({
-                          ...tableRequest,
-                          filters: [],
-                          offset: 0,
-                        });
+                      if (next.length || !tableRequest?.filters.length) {
+                        setFilters(next);
+                        return;
+                      }
+                      // The grid stays filtered unless the reload happens, and it can be declined
+                      // or fail, so until it succeeds the bar shows what is applied.
+                      setFilters(tableRequest.filters);
+                      setMatch(tableRequest.match);
+                      void loadTable({
+                        ...tableRequest,
+                        filters: [],
+                        offset: 0,
+                      });
                     }}
                     onApply={() =>
                       tableRequest &&

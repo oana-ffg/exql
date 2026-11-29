@@ -20,6 +20,16 @@ const defaults: Connection = {
   encrypt: true,
   trustServerCertificate: false,
 };
+// Where a profile connects. A connection string profile keeps only these values from its string.
+const sameDestination = (
+  a: ConnectionProfile["connection"],
+  b: ConnectionProfile["connection"],
+) =>
+  a.server === b.server &&
+  a.database === b.database &&
+  a.authentication === b.authentication &&
+  (a.username ?? "") === (b.username ?? "");
+
 export function ConnectionDialog({
   busy,
   onConnect,
@@ -31,7 +41,7 @@ export function ConnectionDialog({
   onConnect: (connection: Connection | string, color?: string) => Promise<void>;
   onClose: () => void;
   usedColors: (string | undefined)[];
-  onProfileSaved: (profile: ConnectionProfile) => void;
+  onProfileSaved: (profile: ConnectionProfile, moved: boolean) => void;
 }) {
   const [form, setForm] = useState<Connection>(defaults);
   const [profiles, setProfiles] = useState<ConnectionProfile[]>([]);
@@ -179,6 +189,13 @@ export function ConnectionDialog({
       credentialSourceId: cloneSource?.id,
       color: selectedColor,
     });
+    const previous = profiles.find((item) => item.id === profile.id);
+    // A newly entered connection string can change any keyword, such as ApplicationIntent, and
+    // the saved string never returns to the page, so it counts as a new destination.
+    const moved =
+      !!previous &&
+      ((stringMode && !keepPassword) ||
+        !sameDestination(previous.connection, profile.connection));
     setProfiles((current) =>
       current.some((item) => item.id === profile.id)
         ? current.map((item) => (item.id === profile.id ? profile : item))
@@ -187,7 +204,7 @@ export function ConnectionDialog({
     setId(profile.id);
     setCloneSource(null);
     setColor(profile.color);
-    onProfileSaved(profile);
+    onProfileSaved(profile, moved);
     setKeepPassword(form.authentication === "sql" || stringMode);
     setForm({ ...profile.connection, password: "", connectionString: "" });
     return profile.id;

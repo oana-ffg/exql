@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Workspace } from "../../src/Workspace";
 import { download } from "../../src/api";
@@ -340,4 +341,65 @@ it("exports a table with the chosen format and applied filters, or all rows by d
     "Example.json",
     expect.any(AbortSignal),
   );
+});
+
+it("forgets an editor's selection when the editor goes away, so Run executes the visible script", async () => {
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) =>
+    response(
+      path.endsWith("/table")
+        ? page("row")
+        : { results: [], recordsAffected: 0, messages: [] },
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await render("SELECT 1;\nSELECT 2;");
+  const view = EditorView.findFromDOM(host.querySelector(".cm-editor")!)!;
+  await act(async () => view.dispatch({ selection: { anchor: 0, head: 9 } }));
+  expect(button("Run selection")).toBeTruthy();
+  await click("Example");
+  await click("SQL query", host.querySelector(".tab-bar")!);
+  await click("Run SQL");
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1]!.body as string).sql).toBe(
+    "SELECT 1;\nSELECT 2;",
+  );
+});
+
+it("keeps showing the applied filter when the unfiltered reload after removing it fails", async () => {
+  let fail = false;
+  const fetch = vi.fn(async (_path: string, _init?: RequestInit) =>
+    fail
+      ? new Response(JSON.stringify({ error: "Reload failed" }), {
+          status: 500,
+        })
+      : response(page("row")),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await render("");
+  await click("Example");
+  await act(async () =>
+    host
+      .querySelector<HTMLElement>('[data-cell="0:0"]')!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      ),
+  );
+  await click("Add filter for this value", document);
+  await click("Apply filters");
+  fail = true;
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove filter 1"]')!
+      .click(),
+  );
+  expect(
+    JSON.parse(fetch.mock.calls.at(-1)![1]!.body as string).filters,
+  ).toEqual([]);
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain(
+    "Reload failed",
+  );
+  expect(
+    host.querySelector<HTMLInputElement>('[aria-label="Filter 1 value"]')!
+      .value,
+  ).toBe("row");
+  expect(button("Apply filters")).toBeTruthy();
 });

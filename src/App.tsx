@@ -161,16 +161,27 @@ export default function App() {
     setSessions((current) => ({ ...current, [id]: session }));
     clearReconnect(id);
   }
+  // How many saves pointed each profile somewhere else.
+  const retargets = useRef(new Map<string, number>());
+  // A connect still in flight when its profile was pointed elsewhere may have used either destination,
+  // so its tab keeps the label the server returned with it, but is not linked to the profile.
+  async function connectProfile(profileId: string) {
+    const before = retargets.current.get(profileId) ?? 0;
+    const connected = await request<Session>(
+      `/profiles/${profileId}/connect`,
+      {},
+    );
+    return (retargets.current.get(profileId) ?? 0) === before
+      ? connected
+      : { ...connected, profileId: null };
+  }
   async function reconnect(draft: Draft) {
     setReconnects((current) => ({
       ...current,
       [draft.id]: { pending: true, error: "" },
     }));
     try {
-      const connected = await request<Session>(
-        `/profiles/${draft.profileId}/connect`,
-        {},
-      );
+      const connected = await connectProfile(draft.profileId!);
       attachSession(draft.id, {
         ...connected,
         color: connected.color ?? draft.color ?? null,
@@ -226,7 +237,7 @@ export default function App() {
     try {
       const connected =
         typeof connection === "string"
-          ? await request<Session>(`/profiles/${connection}/connect`, {})
+          ? await connectProfile(connection)
           : await request<Session>("/connect", connection);
       const session = {
         ...connected,
@@ -257,22 +268,35 @@ export default function App() {
     else if (draft.profileId) void reconnect(draft);
     else setConnectionDialog({ target: draft.id });
   }
-  function updateProfile(profile: ConnectionProfile) {
+  function updateProfile(profile: ConnectionProfile, moved: boolean) {
+    // A live session stays on the server it connected to. When the profile now leads somewhere
+    // else, its tab keeps that connection's name and color and leaves the profile, so it is never
+    // labelled as, or reconnected to, a database it is not using. Offline tabs follow the profile.
+    if (moved)
+      retargets.current.set(
+        profile.id,
+        (retargets.current.get(profile.id) ?? 0) + 1,
+      );
+    const label = { name: profile.name, color: profile.color };
     if (drafts.some((draft) => draft.profileId === profile.id))
       setScratch((current) =>
         draftsFrom(current).map((draft) =>
-          draft.profileId === profile.id
-            ? { ...draft, name: profile.name, color: profile.color }
-            : draft,
+          draft.profileId !== profile.id
+            ? draft
+            : moved && sessions[draft.id]
+              ? { ...draft, profileId: null }
+              : { ...draft, ...label },
         ),
       );
     setSessions((current) =>
       Object.fromEntries(
         Object.entries(current).map(([id, session]) => [
           id,
-          session?.profileId === profile.id
-            ? { ...session, name: profile.name, color: profile.color }
-            : session,
+          session?.profileId !== profile.id
+            ? session
+            : moved
+              ? { ...session, profileId: null }
+              : { ...session, ...label },
         ]),
       ),
     );

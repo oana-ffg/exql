@@ -101,6 +101,7 @@ jobs:
       - run: npm ci
       - run: ./scripts/ci/install-sql.ps1
       - run: npm run test:e2e
+      # One artifact per root directory: upload-artifact rejects paths outside a common root.
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -109,7 +110,11 @@ jobs:
             test-results/
             playwright-report/
             artifacts/
-            C:/Program Files/Microsoft SQL Server/*/Setup Bootstrap/Log/**/Summary*.txt
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: edge-sql-setup-logs
+          path: C:/Program Files/Microsoft SQL Server/*/Setup Bootstrap/Log/**/Summary*.txt
   desktop:
     runs-on: windows-latest
     timeout-minutes: 40
@@ -141,4 +146,8 @@ jobs:
             !artifacts/**/feed/**
             !artifacts/**/live-feed/**
             !artifacts/**/WebView2/**
-            C:/Program Files/Microsoft SQL Server/*/Setup Bootstrap/Log/**/Summary*.txt
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-sql-setup-logs
+          path: C:/Program Files/Microsoft SQL Server/*/Setup Bootstrap/Log/**/Summary*.txt

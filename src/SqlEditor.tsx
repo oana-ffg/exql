@@ -133,6 +133,8 @@ export function SqlEditor({
     return () => {
       view.destroy();
       editor.current = null;
+      // The selection was in this editor; a later one starts without it, so Run must not use it.
+      callbacks.current.onSelection("");
     };
     // The editor lives for the mounted pane; external document changes are synchronized below.
   }, []);

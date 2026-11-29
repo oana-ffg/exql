@@ -7,6 +7,8 @@
 - Hover over row numbers to select rows. Ctrl+A selects the loaded page.
 - Click a column header to sort. Primary keys break ties. Tables without a primary key have no guaranteed order unless you choose a sort column.
 - Tables and query results display 200 rows per page.
+- CLR types such as `hierarchyid`, `geometry` and `geography` show their serialized bytes in hexadecimal, as in SSMS. SQL Server 2025 vectors show their values as a JSON array, such as `[1,2.5,-3]`. These columns are read-only. Their values can be copied as text, CSV or JSON and exported, and **is null** and **is not null** filters work on them.
+- Not yet supported for these columns, and failing with an error: other filters, including **Add filter for this value** on a value that is not NULL, and sorting by `geometry`, `geography` or vector columns. `hierarchyid` columns sort in tree order. Copy as SQL writes CLR values as quoted text, which SQL Server does not convert back to a CLR type.
 
 ## Structure
 
@@ -27,6 +29,7 @@ Add column filters, choose all conditions (AND) or any condition (OR), then clic
 - Ctrl+C copies the cell or range as tab-separated text. NULL is displayed and copied as `NULL`.
 - The copy toolbar outputs one or more rows as JSON, CSV or SQL.
 - SQL from table rows uses INSERT statements, omitting identity, computed and rowversion columns. SQL from query results uses executable SELECT statements with column aliases.
+- Copies include staged edits. A staged numeric or binary value that is not a plain literal, such as `1+2`, is copied as quoted text, so it can never run as an expression.
 
 ## Right-click menus
 
@@ -41,7 +44,7 @@ Shift+F10 opens a menu from the keyboard. Arrow keys navigate and Escape closes 
 
 Double-click a cell, press Enter or press F2 to edit. **Apply to grid** stages the value. **Save changes** commits the batch in a transaction, and **Discard changes** restores the loaded values. NULL is a separate choice from empty text.
 
-Table edits require a primary key. Views, query results, generated columns and unsupported SQL types are read-only. Original column values, and rowversion when present, detect concurrent changes. A conflict rolls back the complete batch.
+Table edits require a primary key whose columns ExQL can compare exactly, so tables keyed by a `sql_variant` or a CLR type such as `hierarchyid` are read-only. Views, query results, generated columns and unsupported SQL types, including CLR types and vectors, are read-only. Other columns of the same table stay editable. Original column values, and rowversion when present, detect concurrent changes. A conflict rolls back the complete batch.
 
 ## Foreign keys
 
@@ -68,7 +71,7 @@ Ctrl+Enter runs the T-SQL script, or only the selected text. Multiple result set
 
 ### Limits and timeouts
 
-- Query snapshots are limited to 256 MiB and 30 result sets per run, across all batches and repetitions. A run keeps its first 200 messages. Completed results stay available when a run reaches a limit. An incomplete result set is discarded.
+- Query snapshots are limited to 256 MiB and 30 result sets per run, across all batches and repetitions. A run keeps its first 200 messages. Completed results stay available when a run reaches a limit. An incomplete result set is discarded. ExQL cancels the script as soon as it reaches a limit, but SQL Server may already have run statements after the last result ExQL read, and those stay executed.
 - Each batch execution, including each `GO n` repetition, times out after 2 minutes by default. Change the default in **Settings** (the gear button), or use **Timeout** next to **Run SQL** to change it for one tab until you change it back or close the app. Options include **No limit** and a custom number of minutes up to 24 hours. A timeout says which batch stopped.
 - Each table load and table export times out after 120 seconds.
 - While anything is running, the status bar shows how long it has been going.
@@ -108,6 +111,7 @@ Drag the divider beside the sidebar, or between the SQL editor and its results, 
 - Click a saved connection to connect with its saved credential. Right-click it to **Edit**, **Delete** or **Clone…**.
 - A clone gets the same settings and a distinct default color. You can keep its password or connection string, which is copied into the clone's own Windows Credential Manager entry.
 - Group connections into folders by setting a folder name.
+- Editing a saved connection renames and recolors its tabs. If the edit changes where it connects (server, database, authentication, user name, or a newly entered connection string), connected tabs, and tabs that were still connecting, keep the name and color of the database they are using and are no longer linked to the saved connection. Offline tabs take the edited connection.
 
 Azure SQL should use its server hostname, encryption enabled and certificate trust disabled, and needs suitable firewall or network rules.
 

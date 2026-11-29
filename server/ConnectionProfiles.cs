@@ -93,16 +93,17 @@ public sealed class ConnectionProfiles(AppPaths paths)
             Write(Load().OrderBy(profile => ids.IndexOf(profile.Id) is var index and >= 0 ? index : int.MaxValue).ToList());
         }
     }
-    public ConnectionRequest Resolve(string id)
+    /// <summary>The profile and its connection with the saved credential, read under one lock so both come from the same save.</summary>
+    public (ConnectionProfile Profile, ConnectionRequest Connection) Resolve(string id)
     {
         lock (gate)
         {
             var profile = Get(id);
-            return profile.Connection with
+            return (profile, profile.Connection with
             {
                 Password = profile.Connection.Authentication == "sql" ? WindowsCredentials.Read(id) : null,
                 ConnectionString = profile.Connection.Authentication == "connectionString" ? WindowsCredentials.Read(id) : null,
-            };
+            });
         }
     }
     public void Delete(string id)

@@ -11,13 +11,19 @@ public static class SqlValues
     public static string? Read(SqlDataReader reader, int index)
     {
         if (reader.IsDBNull(index)) return null;
-        if (reader.GetDataTypeName(index) is "decimal" or "numeric") return reader.GetSqlDecimal(index).ToString();
+        // CLR values such as hierarchyid and geography show their serialized bytes, as in SSMS. Reading them
+        // as objects would need the Microsoft.SqlServer.Types assembly, which ExQL does not ship.
+        if (reader.GetColumnSchema()[index].UdtAssemblyQualifiedName is not null) return Hex(reader.GetSqlBytes(index).Value);
+        var type = reader.GetDataTypeName(index);
+        if (type is "decimal" or "numeric") return reader.GetSqlDecimal(index).ToString();
+        // A vector's value object has no readable text of its own; its string is the JSON array SQL Server accepts.
+        if (type == "vector") return reader.GetString(index);
         // A decimal inside a sql_variant can have more digits than .NET decimal holds.
-        if (reader.GetDataTypeName(index) == "sql_variant" && reader.GetSqlValue(index) is SqlDecimal variant) return variant.ToString();
+        if (type == "sql_variant" && reader.GetSqlValue(index) is SqlDecimal variant) return variant.ToString();
         return reader.GetValue(index) switch
         {
-            byte[] bytes => "0x" + Convert.ToHexString(bytes),
-            DateTime date => DateTimeText(date, reader.GetDataTypeName(index)),
+            byte[] bytes => Hex(bytes),
+            DateTime date => DateTimeText(date, type),
             DateTimeOffset date => date.ToString("o", CultureInfo.InvariantCulture),
             bool value => value ? "true" : "false",
             TimeSpan value => value.ToString("c", CultureInfo.InvariantCulture),
@@ -25,6 +31,7 @@ public static class SqlValues
             object value => value.ToString(),
         };
     }
+    private static string Hex(byte[] bytes) => "0x" + Convert.ToHexString(bytes);
     internal static string DateTimeText(DateTime value, string sqlType) => value.ToString(sqlType switch
     {
         "date" => "yyyy-MM-dd",
