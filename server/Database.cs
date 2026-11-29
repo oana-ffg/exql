@@ -34,6 +34,7 @@ public static class Database
               CAST(CASE WHEN c.is_identity=1 OR c.is_computed=1 OR c.generated_always_type<>0 OR c.system_type_id=189 THEN 1 ELSE 0 END AS bit),
               c.collation_name,
               -- Every CLR type has system_type_id 240, which no system type row describes, so TYPE_NAME is NULL.
+              -- vector has varbinary's system_type_id, so it is found by its own name.
               CAST(CASE WHEN c.system_type_id=240 THEN 1 ELSE 0 END AS bit), t.name, SCHEMA_NAME(t.schema_id),
               ISNULL(t.is_user_defined, CAST(1 AS bit))
             FROM sys.columns c JOIN sys.objects o ON o.object_id=c.object_id JOIN sys.schemas s ON s.schema_id=o.schema_id
@@ -49,7 +50,9 @@ public static class Database
         while (await reader.ReadAsync(ct))
         {
             string? Text(int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
-            var type = reader.GetBoolean(7) ? Structure.AssemblyTypeName(Text(8), Text(9), reader.GetBoolean(10)) : reader.GetString(1);
+            var userDefined = reader.GetBoolean(10);
+            var type = reader.GetBoolean(7) ? Structure.AssemblyTypeName(Text(8), Text(9), userDefined)
+                : Text(8) == "vector" && !userDefined ? "vector" : reader.GetString(1);
             columns.Add(new(reader.GetString(0), type, reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4) && EditableTypes.Contains(type), reader.GetBoolean(5), Text(6)));
         }
         if (columns.Count == 0) throw new InputException("Table or view was not found, or is not accessible.", 404);

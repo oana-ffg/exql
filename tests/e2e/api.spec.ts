@@ -1118,3 +1118,48 @@ test("CLR values read as their bytes in pages, query results and exports, and ot
   expect(readOnly.status()).toBe(400);
   expect(await readOnly.json()).toEqual({ error: "This column is read-only." });
 });
+test("vector values read as their numbers and leave other columns editable on SQL Server 2025 and later", async () => {
+  test.skip(
+    Number(session.serverVersion.split(".")[0]) < 17,
+    "The vector type needs SQL Server 2025.",
+  );
+  await execute(
+    databaseName,
+    `CREATE TABLE dbo.Vectors (Id int NOT NULL PRIMARY KEY, Embedding vector(3) NULL, Label nvarchar(50) NULL);
+     INSERT dbo.Vectors VALUES (1, '[1, 2.5, -3]', N'first'), (2, NULL, N'second');`,
+  );
+  const request = tableRequest("Vectors");
+  const data = await page(request);
+  expect(
+    data.columns.map(({ name, type, editable }) => [name, type, editable]),
+  ).toEqual([
+    ["Id", "int", true],
+    ["Embedding", "vector", false],
+    ["Label", "nvarchar", true],
+  ]);
+  // The exact number format is the driver's; the values must be the stored ones.
+  const embeddings = (grid: GridResult, column = 1) =>
+    grid.rows.map((row) => row[column] && JSON.parse(row[column]));
+  expect(embeddings(data)).toEqual([[1, 2.5, -3], null]);
+  const result = await query("SELECT Embedding FROM dbo.Vectors ORDER BY Id;");
+  expect(result.error).toBeNull();
+  expect(embeddings(result.results[0].page, 0)).toEqual([[1, 2.5, -3], null]);
+
+  const original = Object.fromEntries(
+    data.columns.map((column, i) => [column.name, data.rows[0][i]]),
+  );
+  const edit = await api.post(url("/edit"), {
+    data: {
+      schema: "dbo",
+      table: "Vectors",
+      rows: [{ original, changes: [{ column: "Label", value: "edited" }] }],
+    },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  const [saved] = await rows<{ Label: string; Embedding: string }>(
+    databaseName,
+    "SELECT Label, CAST(Embedding AS nvarchar(max)) AS Embedding FROM dbo.Vectors WHERE Id=1",
+  );
+  expect(saved.Label).toBe("edited");
+  expect(JSON.parse(saved.Embedding)).toEqual([1, 2.5, -3]);
+});
