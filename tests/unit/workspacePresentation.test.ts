@@ -363,3 +363,43 @@ it("forgets an editor's selection when the editor goes away, so Run executes the
     "SELECT 1;\nSELECT 2;",
   );
 });
+
+it("keeps showing the applied filter when the unfiltered reload after removing it fails", async () => {
+  let fail = false;
+  const fetch = vi.fn(async (_path: string, _init?: RequestInit) =>
+    fail
+      ? new Response(JSON.stringify({ error: "Reload failed" }), {
+          status: 500,
+        })
+      : response(page("row")),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await render("");
+  await click("Example");
+  await act(async () =>
+    host
+      .querySelector<HTMLElement>('[data-cell="0:0"]')!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      ),
+  );
+  await click("Add filter for this value", document);
+  await click("Apply filters");
+  fail = true;
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove filter 1"]')!
+      .click(),
+  );
+  expect(
+    JSON.parse(fetch.mock.calls.at(-1)![1]!.body as string).filters,
+  ).toEqual([]);
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain(
+    "Reload failed",
+  );
+  expect(
+    host.querySelector<HTMLInputElement>('[aria-label="Filter 1 value"]')!
+      .value,
+  ).toBe("row");
+  expect(button("Apply filters")).toBeTruthy();
+});
