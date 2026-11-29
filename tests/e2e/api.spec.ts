@@ -641,9 +641,11 @@ test("reaching the result set limit stops the rest of the batch at once", async 
   const started = Date.now();
   const response = await api.post(url("/query"), {
     data: {
+      // Small results stay in SQL Server's output buffer until it fills or the batch ends.
+      // NOWAIT sends them now, so ExQL meets the 31st while the server is still waiting.
       sql:
         "SELECT 1 AS Value;\n".repeat(31) +
-        "WAITFOR DELAY '00:00:30';\nINSERT dbo.CommandLog VALUES (1, N'after the limit');",
+        "RAISERROR('', 0, 1) WITH NOWAIT;\nWAITFOR DELAY '00:00:30';\nINSERT dbo.CommandLog VALUES (1, N'after the limit');",
     },
   });
   expect(response.status()).toBe(200);
