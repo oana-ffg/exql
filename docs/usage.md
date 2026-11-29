@@ -69,7 +69,7 @@ Ctrl+Enter runs the T-SQL script, or only the selected text. Multiple result set
 
 ### Limits and timeouts
 
-- Query snapshots are limited to 256 MiB and 30 result sets per run, across all batches and repetitions. A run keeps its first 200 messages. Completed results stay available when a run reaches a limit. An incomplete result set is discarded.
+- Query snapshots are limited to 256 MiB and 30 result sets per run, across all batches and repetitions. A run keeps its first 200 messages. Completed results stay available when a run reaches a limit. An incomplete result set is discarded, and the rest of the script does not run.
 - Each batch execution, including each `GO n` repetition, times out after 2 minutes by default. Change the default in **Settings** (the gear button), or use **Timeout** next to **Run SQL** to change it for one tab until you change it back or close the app. Options include **No limit** and a custom number of minutes up to 24 hours. A timeout says which batch stopped.
 - Each table load and table export times out after 120 seconds.
 - While anything is running, the status bar shows how long it has been going.

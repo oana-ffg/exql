@@ -57,6 +57,13 @@ public static class QueryStore
                                         new(columns, snapshot.Preview, snapshot.Result.RowCount > PageSize, snapshot.Result.RowCount)));
                                 } while (await reader.NextResultAsync(ct));
                             }
+                            catch (InputException)
+                            {
+                                // Disposing an open reader would read every remaining row and result set,
+                                // letting the rest of the batch run after ExQL's own limit stopped it.
+                                command.Cancel();
+                                throw;
+                            }
                             finally
                             {
                                 if (reader.RecordsAffected >= 0) affected = Math.Max(0, affected) + reader.RecordsAffected;

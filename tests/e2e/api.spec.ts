@@ -637,6 +637,24 @@ test("result set limits apply across GO batches and repetitions", async () => {
   }
 });
 
+test("reaching the result set limit stops the rest of the batch at once", async () => {
+  const started = Date.now();
+  const response = await api.post(url("/query"), {
+    data: {
+      sql:
+        "SELECT 1 AS Value;\n".repeat(31) +
+        "WAITFOR DELAY '00:00:30';\nINSERT dbo.CommandLog VALUES (1, N'after the limit');",
+    },
+  });
+  expect(response.status()).toBe(200);
+  const partial: QueryResponse = await response.json();
+  expect(partial.error).toContain("at most 30 result sets");
+  expect(partial.results).toHaveLength(30);
+  // Draining the reader instead would wait out the delay and then insert.
+  expect(Date.now() - started).toBeLessThan(15_000);
+  expect(await rows(databaseName, "SELECT * FROM dbo.CommandLog")).toEqual([]);
+});
+
 test("a failed GO repetition stops further repetitions and batches", async () => {
   const response = await api.post(url("/query"), {
     data: {
