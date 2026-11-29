@@ -1163,3 +1163,43 @@ test("vector values read as their numbers and leave other columns editable on SQ
   expect(saved.Label).toBe("edited");
   expect(JSON.parse(saved.Embedding)).toEqual([1, 2.5, -3]);
 });
+test("tables keyed by a type a save cannot compare exactly are read-only", async () => {
+  await execute(
+    databaseName,
+    `CREATE TABLE dbo.Tree (Node hierarchyid NOT NULL PRIMARY KEY, Label nvarchar(50) NULL);
+     INSERT dbo.Tree VALUES (hierarchyid::Parse('/'), N'root');
+     CREATE TABLE dbo.VariantKeys (Id sql_variant NOT NULL PRIMARY KEY, Label nvarchar(50) NULL);
+     INSERT dbo.VariantKeys VALUES (CAST(1 AS int), N'one');`,
+  );
+  for (const [name, label] of [
+    ["Tree", "root"],
+    ["VariantKeys", "one"],
+  ]) {
+    const data = await page(tableRequest(name));
+    expect(data.columns.map((column) => column.editable)).toEqual([
+      false,
+      false,
+    ]);
+    const response = await api.post(url("/edit"), {
+      data: {
+        schema: "dbo",
+        table: name,
+        rows: [
+          {
+            original: Object.fromEntries(
+              data.columns.map((column, i) => [column.name, data.rows[0][i]]),
+            ),
+            changes: [{ column: "Label", value: "edited" }],
+          },
+        ],
+      },
+    });
+    expect(response.status()).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "This column is read-only.",
+    });
+    expect(await rows(databaseName, `SELECT Label FROM dbo.${name}`)).toEqual([
+      { Label: label },
+    ]);
+  }
+});

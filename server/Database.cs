@@ -56,7 +56,9 @@ public static class Database
             columns.Add(new(reader.GetString(0), type, reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4) && EditableTypes.Contains(type), reader.GetBoolean(5), Text(6)));
         }
         if (columns.Count == 0) throw new InputException("Table or view was not found, or is not accessible.", 404);
-        if (!columns.Any(c => c.PrimaryKey)) return columns.Select(c => c with { Editable = false }).ToList();
+        // A save finds its row by comparing every key column with the loaded text, which must convert back exactly.
+        if (!columns.Any(c => c.PrimaryKey) || columns.Any(c => c.PrimaryKey && !EditableTypes.Contains(c.Type) && c.Type != "timestamp"))
+            return columns.Select(c => c with { Editable = false }).ToList();
         return columns;
     }
 
