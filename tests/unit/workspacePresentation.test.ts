@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Workspace } from "../../src/Workspace";
 import { download } from "../../src/api";
@@ -339,5 +340,26 @@ it("exports a table with the chosen format and applied filters, or all rows by d
     { table: request, format: "json" },
     "Example.json",
     expect.any(AbortSignal),
+  );
+});
+
+it("forgets an editor's selection when the editor goes away, so Run executes the visible script", async () => {
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) =>
+    response(
+      path.endsWith("/table")
+        ? page("row")
+        : { results: [], recordsAffected: 0, messages: [] },
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await render("SELECT 1;\nSELECT 2;");
+  const view = EditorView.findFromDOM(host.querySelector(".cm-editor")!)!;
+  await act(async () => view.dispatch({ selection: { anchor: 0, head: 9 } }));
+  expect(button("Run selection")).toBeTruthy();
+  await click("Example");
+  await click("SQL query", host.querySelector(".tab-bar")!);
+  await click("Run SQL");
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1]!.body as string).sql).toBe(
+    "SELECT 1;\nSELECT 2;",
   );
 });
