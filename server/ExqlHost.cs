@@ -68,7 +68,7 @@ public static class ExqlHost
         static async Task<IResult> Connect(ConnectionRequest request, Sessions sessions, HttpContext context, CancellationToken ct, ConnectionProfile? profile = null)
         {
             var page = context.Request.Headers["X-Exql-Page"].FirstOrDefault();
-            await sessions.Claim(page, ct);
+            await sessions.Claim(page);
             var connectionString = Sessions.BuildConnectionString(request);
             await using var connection = new SqlConnection(connectionString);
             await connection.OpenAsync(ct);

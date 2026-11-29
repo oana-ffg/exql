@@ -29,7 +29,7 @@ public sealed class Sessions : IDisposable
     /// Makes a page load the owner of the workspace and retires the sessions of earlier ones.
     /// A reload can leave sessions nothing can reach, including connects it interrupted.
     /// </summary>
-    public async Task Claim(string? page, CancellationToken ct)
+    public async Task Claim(string? page)
     {
         if (page is null) return;
         List<DatabaseSession> retired = [];
@@ -42,8 +42,9 @@ public sealed class Sessions : IDisposable
         }
         foreach (var session in retired)
         {
-            // An operation in progress may still be using its result files.
-            await session.Gate.WaitAsync(ct);
+            // An operation in progress may still be using its result files. This waits even if the claiming
+            // request is cancelled, because nothing else owns these sessions any more to delete their files.
+            await session.Gate.WaitAsync();
             try { session.Dispose(); }
             finally { session.Gate.Release(); }
         }
