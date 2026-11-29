@@ -11,6 +11,11 @@ const numeric = new Set([
   "float",
   "real",
 ]);
+const binary = new Set(["binary", "varbinary", "timestamp", "rowversion"]);
+// Staged edits are not validated until saved, so only plain literals are emitted unquoted;
+// anything else, such as 1+2 or +1, is quoted as text rather than becoming an expression.
+const numberLiteral = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
+const binaryLiteral = /^0x[0-9a-f]*$/i;
 export function formatClock(milliseconds: number) {
   const total = Math.max(0, Math.floor(milliseconds / 1000));
   const seconds = String(total % 60).padStart(2, "0");
@@ -50,7 +55,7 @@ export function jsonRows(columns: Column[], rows: Cell[][]): string {
                   ? "null"
                   : column.type === "bit"
                     ? String(parseBit(value))
-                    : numeric.has(column.type)
+                    : numeric.has(column.type) && numberLiteral.test(value)
                       ? value
                       : JSON.stringify(value);
               return `${JSON.stringify(column.name)}: ${encoded}`;
@@ -68,12 +73,12 @@ export function csvRows(columns: Column[], rows: Cell[][]): string {
     ...rows.map((row) => row.map(csvCell).join(",")),
   ].join("\r\n");
 }
-export function sqlValue(column: Column, value: Cell): string {
+function sqlValue(column: Column, value: Cell): string {
   if (value === null) return "NULL";
   if (column.type === "bit") return parseBit(value) ? "1" : "0";
   if (
-    numeric.has(column.type) ||
-    ["binary", "varbinary", "timestamp", "rowversion"].includes(column.type)
+    (numeric.has(column.type) && numberLiteral.test(value)) ||
+    (binary.has(column.type) && binaryLiteral.test(value))
   )
     return value;
   return `N'${value.replaceAll("'", "''")}'`;

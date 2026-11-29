@@ -96,6 +96,37 @@ describe("lossless copy formats", () => {
     expect(() => jsonRows(flag, [["yes"]])).toThrow("Bit values");
   });
 });
+describe("copies of staged values that are not plain literals", () => {
+  const columns = [column("n", "int"), column("b", "varbinary")];
+  const staged = [
+    ["1+2", "0x00); DROP TABLE t;--"],
+    ["+1", "0xZZ"],
+  ];
+  test("JSON quotes them as strings and stays valid", () => {
+    expect(JSON.parse(jsonRows(columns, staged))).toEqual([
+      { n: "1+2", b: "0x00); DROP TABLE t;--" },
+      { n: "+1", b: "0xZZ" },
+    ]);
+  });
+  test("SQL quotes them as text instead of running them as expressions", () => {
+    expect(sqlRows(columns, staged, "dbo", "t")).toBe(
+      "INSERT INTO [dbo].[t] ([n], [b]) VALUES (N'1+2', N'0x00); DROP TABLE t;--');\n" +
+        "INSERT INTO [dbo].[t] ([n], [b]) VALUES (N'+1', N'0xZZ');",
+    );
+    expect(querySqlRows(columns, [["1+2", "0x"]])).toBe(
+      "SELECT N'1+2' AS [n], 0x AS [b];",
+    );
+  });
+  test("plain numeric and binary literals stay exact and unquoted", () => {
+    const values = [["-0.50", "0x00ff"]];
+    expect(jsonRows([column("f", "float")], [["-1.5E-05"]])).toBe(
+      '[\n  {"f": -1.5E-05}\n]',
+    );
+    expect(querySqlRows(columns, values)).toBe(
+      "SELECT -0.50 AS [n], 0x00ff AS [b];",
+    );
+  });
+});
 describe("copy all results as text", () => {
   test("labels each result, keeps fences literal, and appends messages and affected rows", () => {
     expect(

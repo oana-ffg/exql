@@ -28,6 +28,7 @@ Add column filters, choose all conditions (AND) or any condition (OR), then clic
 - Ctrl+C copies the cell or range as tab-separated text. NULL is displayed and copied as `NULL`.
 - The copy toolbar outputs one or more rows as JSON, CSV or SQL.
 - SQL from table rows uses INSERT statements, omitting identity, computed and rowversion columns. SQL from query results uses executable SELECT statements with column aliases.
+- Copies include staged edits. A staged numeric or binary value that is not a plain literal, such as `1+2`, is copied as quoted text, so it can never run as an expression.
 
 ## Right-click menus
 
