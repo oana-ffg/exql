@@ -71,4 +71,54 @@ public sealed class SessionsTests
         await claim;
     }
 
+
+    [Fact]
+    public void ClearingResultsDeletesEveryFileItCanAndReportsTheRest()
+    {
+        var (blocked, file) = (Directory.CreateTempSubdirectory("exql-test-").FullName, Path.GetTempFileName());
+        try
+        {
+            var session = new DatabaseSession("session");
+            // File.Delete cannot delete a directory, on any platform.
+            session.Results.Add("blocked", new(blocked, [], 0, []));
+            session.Results.Add("file", new(file, [], 0, []));
+
+            Assert.Single(Assert.Throws<AggregateException>(session.ClearResults).InnerExceptions);
+            Assert.False(File.Exists(file));
+            Assert.Empty(session.Results);
+        }
+        finally
+        {
+            Directory.Delete(blocked);
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task RetiringDisposesEverySessionBeforeReportingFailures()
+    {
+        List<string> blocked = [], files = [];
+        try
+        {
+            await sessions.Claim("first");
+            List<string> ids = [sessions.Add("one", "first"), sessions.Add("two", "first")];
+            foreach (var id in ids)
+            {
+                // Each session fails first, whichever order they are retired in.
+                blocked.Add(Directory.CreateTempSubdirectory("exql-test-").FullName);
+                files.Add(Path.GetTempFileName());
+                sessions.Get(id).Results.Add("blocked", new(blocked[^1], [], 0, []));
+                sessions.Get(id).Results.Add("file", new(files[^1], [], 0, []));
+            }
+
+            Assert.Equal(2, (await Assert.ThrowsAsync<AggregateException>(() => sessions.Claim("second"))).InnerExceptions.Count);
+            Assert.All(files, file => Assert.False(File.Exists(file)));
+            Assert.All(ids, id => Assert.Throws<InputException>(() => sessions.Get(id)));
+        }
+        finally
+        {
+            blocked.ForEach(Directory.Delete);
+            files.ForEach(File.Delete);
+        }
+    }
 }
