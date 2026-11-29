@@ -1109,6 +1109,35 @@ test("CLR values read as their bytes in pages, query results and exports, and ot
     ),
   );
 
+  // What docs/usage.md promises for these columns, and what it says still fails.
+  const ids = async (body: TableRequest) => {
+    const response = await api.post(url("/table"), { data: body });
+    return response.ok()
+      ? ((await response.json()) as GridResult).rows.map((row) => row[0])
+      : response.status();
+  };
+  expect(
+    await ids({
+      ...request,
+      filters: [{ column: "Node", operator: "is null", value: "" }],
+    }),
+  ).toEqual(["2"]);
+  expect(
+    await ids({
+      ...request,
+      filters: [{ column: "Place", operator: "is not null", value: "" }],
+    }),
+  ).toEqual(["1"]);
+  expect(await ids({ ...request, sort: "Node" })).toEqual(["2", "1"]);
+  for (const column of ["Node", "Place"])
+    expect(
+      await ids({
+        ...request,
+        filters: [{ column, operator: "=", value: expected[0][1]! }],
+      }),
+    ).toBe(400);
+  expect(await ids({ ...request, sort: "Place" })).toBe(400);
+
   const original = Object.fromEntries(
     data.columns.map((column, i) => [column.name, data.rows[0][i]]),
   );
@@ -1161,6 +1190,20 @@ test("vector values read as their numbers and leave other columns editable on SQ
   const embeddings = (grid: GridResult, column = 1) =>
     grid.rows.map((row) => row[column] && JSON.parse(row[column]));
   expect(embeddings(data)).toEqual([[1, 2.5, -3], null]);
+  const status = async (body: TableRequest) =>
+    (await api.post(url("/table"), { data: body })).status();
+  const nulls = await page({
+    ...request,
+    filters: [{ column: "Embedding", operator: "is null", value: "" }],
+  });
+  expect(nulls.rows.map((row) => row[0])).toEqual(["2"]);
+  expect(await status({ ...request, sort: "Embedding" })).toBe(400);
+  expect(
+    await status({
+      ...request,
+      filters: [{ column: "Embedding", operator: "=", value: "[1,2.5,-3]" }],
+    }),
+  ).toBe(400);
   const result = await query("SELECT Embedding FROM dbo.Vectors ORDER BY Id;");
   expect(result.error).toBeNull();
   expect(embeddings(result.results[0].page, 0)).toEqual([[1, 2.5, -3], null]);
