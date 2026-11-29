@@ -219,9 +219,12 @@ public static class Database
                         : $"{name}={parameter}");
                 }
             }
-            command.CommandText = $"UPDATE {Name(request.Schema, request.Table)} SET {string.Join(",", assignments)} WHERE {string.Join(" AND ", predicates)}; SELECT @@ROWCOUNT;";
-            var affected = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
-            if (affected != 1) throw new InputException("A row changed or was deleted since you loaded it. No edits were saved. Refresh and try again.", 409);
+            // An output parameter, because a trigger's result set would come before a selected count.
+            var affected = command.Parameters.Add("@affected", SqlDbType.Int);
+            affected.Direction = ParameterDirection.Output;
+            command.CommandText = $"UPDATE {Name(request.Schema, request.Table)} SET {string.Join(",", assignments)} WHERE {string.Join(" AND ", predicates)}; SET @affected=@@ROWCOUNT;";
+            await command.ExecuteNonQueryAsync(ct);
+            if ((int)affected.Value != 1) throw new InputException("A row changed or was deleted since you loaded it. No edits were saved. Refresh and try again.", 409);
         }
         await transaction.CommitAsync(ct);
     }

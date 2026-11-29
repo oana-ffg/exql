@@ -1203,3 +1203,34 @@ test("tables keyed by a type a save cannot compare exactly are read-only", async
     ]);
   }
 });
+test("a trigger's result set does not stand in for the count of saved rows", async () => {
+  await execute(
+    databaseName,
+    "CREATE TABLE dbo.Audited (Id int NOT NULL PRIMARY KEY, Label nvarchar(50) NULL); INSERT dbo.Audited VALUES (1, N'first');",
+  );
+  // Fires for stale updates too, and its own statements count two rows.
+  await execute(
+    databaseName,
+    "CREATE TRIGGER dbo.AuditedChanged ON dbo.Audited AFTER UPDATE AS SELECT 1 AS Audit UNION ALL SELECT 2;",
+  );
+  const save = (value: string) =>
+    api.post(url("/edit"), {
+      data: {
+        schema: "dbo",
+        table: "Audited",
+        rows: [
+          {
+            original: { Id: "1", Label: "first" },
+            changes: [{ column: "Label", value }],
+          },
+        ],
+      },
+    });
+  const saved = await save("second");
+  expect(saved.status(), await saved.text()).toBe(200);
+  const stale = await save("stale");
+  expect(stale.status(), await stale.text()).toBe(409);
+  expect(await rows(databaseName, "SELECT Label FROM dbo.Audited")).toEqual([
+    { Label: "second" },
+  ]);
+});
