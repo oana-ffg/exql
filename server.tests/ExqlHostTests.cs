@@ -90,6 +90,36 @@ public sealed class ExqlHostTests : IDisposable
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public async Task IssueDiagnosticsAreProtectedAndNeverIncludeRequestValues()
+    {
+        await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory], desktop: true, "test-token",
+            appVersion: "v1.2.3", webViewVersion: () => @"C:\Users\SensitiveAccount\WebView2");
+        await host.StartAsync();
+        using var client = new HttpClient { BaseAddress = new(host.Urls.Single()) };
+        client.DefaultRequestHeaders.Add("X-Exql-Client", "1");
+        using var unauthorized = await client.GetAsync("/api/issue-report/diagnostics");
+        Assert.Equal(HttpStatusCode.Forbidden, unauthorized.StatusCode);
+
+        client.DefaultRequestHeaders.Add("X-Exql-Token", "test-token");
+        var environment = await client.GetFromJsonAsync<IssueEnvironment>("/api/issue-report/environment");
+        Assert.Equal("1.2.3", environment!.AppVersion);
+        using var query = await client.PostAsJsonAsync("/api/sessions/SensitiveServer/query",
+            new { sql = "SELECT SensitiveField FROM SensitiveDatabase.Table", timeoutSeconds = 1 });
+        Assert.False(query.IsSuccessStatusCode);
+        var preview = await client.GetFromJsonAsync<DiagnosticPreview>("/api/issue-report/diagnostics");
+        Assert.Contains("ExQL version: 1.2.3", preview!.Text);
+        Assert.Contains("RunQuery: InvalidInput", preview.Text);
+        Assert.DoesNotContain("Sensitive", preview.Text);
+        Assert.DoesNotContain("SELECT", preview.Text);
+        Assert.DoesNotContain("WebView2", preview.Text);
+
+        using var invalid = await client.PostAsJsonAsync("/api/issue-report",
+            new IssueReportRequest(Guid.NewGuid(), null, "Description", null, true, preview with { Text = "Sensitive" }));
+        Assert.Equal("invalid_report", (await invalid.Content.ReadFromJsonAsync<IssueResult>())!.Code);
+        await host.StopAsync();
+    }
+
     private static bool Retired(Sessions sessions, string id)
     {
         try { sessions.Get(id); return false; }

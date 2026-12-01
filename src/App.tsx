@@ -15,6 +15,7 @@ import { useStored } from "./storage";
 import { applyPaneLayout, type Pane } from "./paneLayout";
 import { defaultSettings, type AppSettings } from "./settings";
 import { SettingsDialog } from "./SettingsDialog";
+import { ReportIssueDialog } from "./issueReporting/ReportIssueDialog";
 import type { Connection, ConnectionProfile, Library, Session } from "./types";
 import {
   connectionColors,
@@ -70,6 +71,7 @@ export default function App() {
   >("settings", {});
   const settings = { ...defaultSettings, ...storedSettings };
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [issueOpen, setIssueOpen] = useState(false);
   const [sessions, setSessions] = useState<Record<string, Session | null>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activity, setActivity] = useState<Record<string, Activity>>({});
@@ -489,6 +491,7 @@ export default function App() {
           >
             <Settings size={15} />
           </button>
+          <button onClick={() => setIssueOpen(true)}>Report Issue</button>
         </nav>
         <UpdateNotice />
       </header>
@@ -545,6 +548,7 @@ export default function App() {
             defaultTimeoutSeconds={settings.scriptTimeoutSeconds}
           />
         ))}
+      <ReportIssueDialog open={issueOpen} onClose={() => setIssueOpen(false)} />
       {settingsOpen && (
         <SettingsDialog
           scriptTimeoutSeconds={settings.scriptTimeoutSeconds}

@@ -1545,3 +1545,26 @@ dialog form.connection-editor {
 .key-link:hover:not(:disabled) {
   color: var(--accent);
 }
+
+.issue-dialog {
+  width: 540px;
+}
+.issue-dialog textarea {
+  resize: vertical;
+}
+.issue-diagnostics {
+  max-height: 135px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #141b25;
+}
+.issue-error {
+  color: #ffacac;
+}
+.issue-actions {
+  flex-wrap: wrap;
+}

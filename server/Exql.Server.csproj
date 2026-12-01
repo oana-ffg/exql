@@ -13,6 +13,7 @@
     <!-- SqlClient 6.1.4 pulls in vulnerable Pkcs 9.0.11; keep its dependency on the patched servicing release. -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
     <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.0" />
+    <EmbeddedResource Include="../package.json" LogicalName="Exql.Package.json" />
     <EmbeddedResource Include="wwwroot\**\*" />
     <EmbeddedResource Include="..\shared\connectionColors.json" LogicalName="Exql.ConnectionColors.json" />
     <Content Update="wwwroot\**\*" CopyToPublishDirectory="Never" CopyToOutputDirectory="Never" />

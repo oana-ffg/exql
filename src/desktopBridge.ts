@@ -16,7 +16,8 @@ export interface UpdateState {
 export interface DesktopMessage {
   data:
     | { type: "updates"; state: UpdateState }
-    | { type: "folder-picked"; path: string | null; error: string | null };
+    | { type: "folder-picked"; path: string | null; error: string | null }
+    | { type: "issues-opened"; error: string | null };
 }
 
 declare global {
@@ -57,5 +58,38 @@ export function pickFolder() {
     };
     bridge.addEventListener("message", receive);
     bridge.postMessage("folders.pick");
+  });
+}
+
+/** WebView2 blocks external navigation, so the host opens the fixed GitHub URL. */
+export function openIssues() {
+  const bridge = window.chrome?.webview;
+  if (!bridge) {
+    window.open(
+      "https://github.com/oana-ffg/exql/issues",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const failure = "Could not open GitHub Issues in the default browser.";
+    function finish(error: string | null) {
+      window.clearTimeout(timer);
+      bridge?.removeEventListener("message", receive);
+      if (error) reject(new Error(error));
+      else resolve();
+    }
+    function receive(event: DesktopMessage) {
+      if (event.data.type === "issues-opened") finish(event.data.error);
+    }
+    const timer = window.setTimeout(() => finish(failure), 5000);
+    bridge.addEventListener("message", receive);
+    try {
+      bridge.postMessage("issues.open");
+    } catch {
+      finish(failure);
+    }
   });
 }

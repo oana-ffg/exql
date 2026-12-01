@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -35,7 +36,9 @@ internal static class Program
         }
         using var updates = new AppUpdates(options.UpdateDirectory);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var host = ExqlHost.Build(["--DataDirectory", options.DataDirectory], desktop: true, token);
+        string? webViewVersion = null;
+        var host = ExqlHost.Build(["--DataDirectory", options.DataDirectory], desktop: true, token,
+            appVersion: updates.State.CurrentVersion, webViewVersion: () => Volatile.Read(ref webViewVersion));
         host.StartAsync().GetAwaiter().GetResult();
         var origin = host.Urls.Single();
         var app = new Application();
@@ -101,6 +104,7 @@ internal static class Program
                     browserArgs = $"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1";
                 var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(options.DataDirectory, "WebView2"), new CoreWebView2EnvironmentOptions(browserArgs));
                 await web.EnsureCoreWebView2Async(environment);
+                Volatile.Write(ref webViewVersion, environment.BrowserVersionString);
                 web.CoreWebView2.Settings.AreDevToolsEnabled = browserArgs.Length > 0;
                 web.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 web.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
@@ -115,13 +119,24 @@ internal static class Program
                 web.CoreWebView2.WebMessageReceived += async (_, eventArgs) =>
                 {
                     if (closing || !eventArgs.Source.StartsWith(origin + "/", StringComparison.Ordinal)) return;
-                    if (eventArgs.WebMessageAsJson is not ("\"updates.status\"" or "\"updates.check\"" or "\"updates.restart\"" or "\"folders.pick\"")) return;
+                    if (eventArgs.WebMessageAsJson is not ("\"updates.status\"" or "\"updates.check\"" or "\"updates.restart\"" or "\"folders.pick\"" or "\"issues.open\"")) return;
                     switch (eventArgs.TryGetWebMessageAsString())
                     {
                         case "updates.status": webReady = true; SendUpdateState(); break;
                         case "updates.check": await updates.CheckAsync(); break;
                         // WebView2 holds back its events during a nested message loop in a handler, so the modal dialog opens after this handler returns.
                         case "folders.pick": _ = window.Dispatcher.InvokeAsync(PickFolder); break;
+                        case "issues.open":
+                            try
+                            {
+                                Process.Start(new ProcessStartInfo("https://github.com/oana-ffg/exql/issues") { UseShellExecute = true });
+                                SendToPage(new { type = "issues-opened", error = (string?)null });
+                            }
+                            catch (Exception)
+                            {
+                                SendToPage(new { type = "issues-opened", error = "Could not open GitHub Issues in the default browser." });
+                            }
+                            break;
                         case "updates.restart":
                             if (updates.State.Status != "ready" || checkingClose) return;
                             checkingClose = true;
