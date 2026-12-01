@@ -48,6 +48,11 @@ test("opens Report Issue from the toolbar and sends the reviewed diagnostics", a
   await expect(
     dialog.getByRole("button", { name: "Copy Report" }),
   ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Open Public GitHub Issues" }),
+  ).toHaveAccessibleDescription(
+    "GitHub issues are public — don't post queries, connection details, or data.",
+  );
   expect(submitted[0]).toMatchObject({
     message: description,
     includeLogs: true,

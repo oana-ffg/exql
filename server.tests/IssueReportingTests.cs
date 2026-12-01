@@ -72,9 +72,12 @@ public sealed class IssueReportingTests
     public void ValidatesUtf16LengthsAndOptionalEmailBeforeTransport()
     {
         var diagnostics = new IssueDiagnostics(null, null);
-        var input = new IssueReportRequest(ReportId, "", string.Concat(Enumerable.Repeat("😀", 2000)),
-            "reply+exql@example.test", false, null);
-        Assert.Equal(4000, IssueReport.Prepare(input, diagnostics).Message.Length);
+        var input = new IssueReportRequest(ReportId, "\r\n Summary \n", string.Concat(Enumerable.Repeat("😀", 2000)),
+            "\nreply+exql@example.test\r\n", false, null);
+        var report = IssueReport.Prepare(input, diagnostics);
+        Assert.Equal(4000, report.Message.Length);
+        Assert.Equal("Summary", report.Summary);
+        Assert.Equal("reply+exql@example.test", report.ReplyTo);
         Assert.Throws<InputException>(() => IssueReport.Prepare(input with { Message = input.Message + "A" }, diagnostics));
         Assert.Throws<InputException>(() => IssueReport.Prepare(input with { Message = "\t\uFEFF " }, diagnostics));
         Assert.Throws<InputException>(() => IssueReport.Prepare(input with { Summary = "First\nSecond" }, diagnostics));
@@ -151,7 +154,7 @@ public sealed class IssueReportingTests
     }
 
     [Fact]
-    public async Task RefreshesAnExpiredChallengeAndRetriesOneInvalidChallengeWithSameReport()
+    public async Task RetriesOneServerRejectedChallengeWithSameReport()
     {
         var calls = new List<string>();
         var report = PreparedReport();
@@ -159,21 +162,45 @@ public sealed class IssueReportingTests
         {
             calls.Add($"{request.Method} {request.RequestUri!.AbsolutePath}");
             if (request.Method == HttpMethod.Get)
-                return calls.Count == 1 ? Challenge("expired", expiresAt: DateTimeOffset.UtcNow.AddSeconds(-1))
-                    : Challenge(calls.Count == 2 ? "rejected" : "fresh", 8);
+                return Challenge(calls.Count == 1 ? "rejected" : "fresh", 8);
             using var json = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(ct));
             var root = json.RootElement;
             Assert.Equal(ReportId, root.GetProperty("reportId").GetGuid());
             Assert.Equal(report.Message, root.GetProperty("message").GetString());
             var token = root.GetProperty("challengeToken").GetString();
-            Assert.Equal(calls.Count == 3 ? "rejected" : "fresh", token);
+            Assert.Equal(calls.Count == 2 ? "rejected" : "fresh", token);
             var nonce = root.GetProperty("challengeNonce").GetString();
             Assert.Equal(0, SHA256.HashData(Encoding.UTF8.GetBytes($"{token}:{nonce}"))[0]);
-            return calls.Count == 3 ? Failure(400, "invalid_challenge") : Success(200);
+            return calls.Count == 2 ? Failure(400, "invalid_challenge") : Success(200);
         });
 
         Assert.True((await new IssueIntake(transport).SubmitAsync(report, CancellationToken.None)).Reported);
-        Assert.Equal(["GET /v1/challenge", "GET /v1/challenge", "POST /v1/reports", "GET /v1/challenge", "POST /v1/reports"], calls);
+        Assert.Equal(["GET /v1/challenge", "POST /v1/reports", "GET /v1/challenge", "POST /v1/reports"], calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PostsChallengeThatLooksExpiredToTheClientClock(bool hasServerDate)
+    {
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(-6);
+        var calls = new List<HttpMethod>();
+        using var transport = Client(async (request, ct) =>
+        {
+            calls.Add(request.Method);
+            if (request.Method == HttpMethod.Get)
+            {
+                var challenge = Challenge("opaque", expiresAt: expiresAt);
+                if (hasServerDate) challenge.Headers.Date = expiresAt.AddMinutes(-5);
+                return challenge;
+            }
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(ct));
+            Assert.Equal("opaque", json.RootElement.GetProperty("challengeToken").GetString());
+            return Success();
+        });
+
+        Assert.True((await new IssueIntake(transport).SubmitAsync(PreparedReport(), CancellationToken.None)).Reported);
+        Assert.Equal([HttpMethod.Get, HttpMethod.Post], calls);
     }
 
     [Fact]

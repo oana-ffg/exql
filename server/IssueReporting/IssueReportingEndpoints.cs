@@ -2,7 +2,8 @@ namespace Exql;
 
 internal static class IssueReportingEndpoints
 {
-    public static void AddIssueReporting(this IServiceCollection services, string? appVersion, Func<string?>? webViewVersion)
+    public static void AddIssueReporting(this IServiceCollection services, string? appVersion,
+        Func<string?>? webViewVersion, Func<HttpMessageHandler>? issueIntakeHandler)
     {
         services.AddSingleton(new IssueDiagnostics(appVersion, webViewVersion));
         services.AddHttpClient<IssueIntake>(http =>
@@ -10,11 +11,11 @@ internal static class IssueReportingEndpoints
             http.BaseAddress = new Uri("https://issue-intake.firefungames.workers.dev");
             http.Timeout = TimeSpan.FromSeconds(30);
             http.MaxResponseContentBufferSize = 65_536;
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        }).ConfigurePrimaryHttpMessageHandler(issueIntakeHandler ?? (() => new HttpClientHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false
-        });
+        }));
     }
 
     public static void MapIssueReporting(this WebApplication app)

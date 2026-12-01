@@ -10,7 +10,8 @@ namespace Exql;
 public static class ExqlHost
 {
     public static WebApplication Build(string[] args, bool desktop = false, string? token = null,
-        string? appVersion = null, Func<string?>? webViewVersion = null)
+        string? appVersion = null, Func<string?>? webViewVersion = null,
+        Func<HttpMessageHandler>? issueIntakeHandler = null)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         var builder = WebApplication.CreateBuilder(args);
@@ -21,7 +22,7 @@ public static class ExqlHost
         builder.Services.AddSingleton<ScriptFolders>();
         builder.Services.AddSingleton<TempQueries>();
         builder.Services.AddSingleton<WorkspaceStore>();
-        builder.Services.AddIssueReporting(appVersion, webViewVersion);
+        builder.Services.AddIssueReporting(appVersion, webViewVersion, issueIntakeHandler);
         builder.Environment.WebRootFileProvider = new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "wwwroot");
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         var app = builder.Build();

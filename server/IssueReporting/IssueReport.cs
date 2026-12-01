@@ -66,7 +66,7 @@ internal sealed record IssueReport(Guid ReportId, string? Summary, string Messag
     private static string? OptionalLine(string? value, int limit, string label)
     {
         var trimmed = Trim(value);
-        if (value?.Contains('\r') == true || value?.Contains('\n') == true || trimmed.Length > limit)
+        if (trimmed.Contains('\r') || trimmed.Contains('\n') || trimmed.Length > limit)
             throw new InputException($"{label} must be a single line of at most {limit} characters.");
         return trimmed.Length == 0 ? null : trimmed;
     }

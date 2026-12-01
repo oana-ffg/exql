@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { version } from "../../package.json";
 import { request } from "../api";
 import { copyText } from "../clipboard";
@@ -42,6 +42,8 @@ export function ReportIssueDialog({
   const [notice, setNotice] = useState("");
   const [openingIssues, setOpeningIssues] = useState(false);
   const [, refreshClock] = useState(0);
+  const guidanceId = useId();
+  const publicWarningId = useId();
   const submission = useRef<AbortController | null>(null);
   const diagnosticsRequest = useRef<AbortController | null>(null);
   const details: ReportDetails = {
@@ -51,19 +53,22 @@ export function ReportIssueDialog({
   };
   const key = detailsKey(details);
   const attempt = attempts.get(key);
-  const deadline = retryDeadline(attempt);
+  const duplicate = attempt?.failure?.code === "duplicate_report";
+  const deadline = duplicate ? undefined : retryDeadline(attempt);
   const now = Date.now();
   const expired = deadline !== undefined && now >= deadline;
   const waiting = now < retryAt;
   const conflict = attempt?.failure?.code === "report_id_conflict";
   const oversized = attempt?.failure?.code === "body_too_large";
+  const showFallback =
+    expired || [...attempts.values()].some((item) => item.failure);
   const blocked =
     !draft.message.trim() ||
     waiting ||
     expired ||
+    duplicate ||
     oversized ||
     (includeLogs && !preview);
-  const hasFailure = [...attempts.values()].some((item) => item.failure);
 
   useEffect(() => {
     if (!open || environment) return;
@@ -179,13 +184,15 @@ export function ReportIssueDialog({
       );
       if (result.reported) {
         setSubmitted(true);
-        setDraft(emptyDraft);
-        setIncludeLogs(false);
-        setPreview(undefined);
+        resetDraft();
         setAttempts(new Map());
       } else {
         saveAttempt({ ...next, failure: result });
-        if (result.retryAfterSeconds && result.retryAfterSeconds > 0) {
+        if (
+          result.code !== "duplicate_report" &&
+          result.retryAfterSeconds &&
+          result.retryAfterSeconds > 0
+        ) {
           const until = Date.now() + result.retryAfterSeconds * 1000;
           setRetryAt((current) => Math.max(current, until));
         }
@@ -206,6 +213,15 @@ export function ReportIssueDialog({
       submission.current = null;
       setBusy(false);
     }
+  }
+
+  function resetDraft() {
+    diagnosticsRequest.current?.abort();
+    diagnosticsRequest.current = null;
+    setDraft(emptyDraft);
+    setIncludeLogs(false);
+    setPreview(undefined);
+    setNotice("");
   }
 
   function copyReport() {
@@ -267,6 +283,7 @@ export function ReportIssueDialog({
           <label>
             Summary (optional)
             <input
+              aria-describedby={guidanceId}
               value={draft.summary}
               maxLength={160}
               disabled={busy}
@@ -279,6 +296,7 @@ export function ReportIssueDialog({
             Description (required)
             <textarea
               required
+              aria-describedby={guidanceId}
               value={draft.message}
               maxLength={4000}
               rows={5}
@@ -288,6 +306,10 @@ export function ReportIssueDialog({
               }
             />
           </label>
+          <p id={guidanceId} className="hint">
+            Don't paste SQL queries, connection strings, server/database names,
+            or table data.
+          </p>
           <label>
             Reply email (optional)
             <input
@@ -314,6 +336,9 @@ export function ReportIssueDialog({
             />
             Include diagnostic logs
           </label>
+          <p className="hint">
+            ExQL and OS versions are always sent, even with logs off.
+          </p>
           {includeLogs &&
             (preview ? (
               <pre
@@ -347,8 +372,14 @@ export function ReportIssueDialog({
             </p>
           )}
           {notice && <p role="status">{notice}</p>}
+          {showFallback && (
+            <p id={publicWarningId} className="hint">
+              GitHub issues are public — don't post queries, connection details,
+              or data.
+            </p>
+          )}
           <footer className="modal-footer issue-actions">
-            {(hasFailure || expired) && (
+            {showFallback && (
               <>
                 <button type="button" onClick={copyReport}>
                   Copy Report
@@ -369,16 +400,21 @@ export function ReportIssueDialog({
                 )}
                 <button
                   type="button"
+                  aria-describedby={publicWarningId}
                   disabled={openingIssues}
                   onClick={() => void showIssues()}
                 >
-                  Open GitHub Issues
+                  Open Public GitHub Issues
                 </button>
               </>
             )}
             {busy ? (
               <button type="button" onClick={() => submission.current?.abort()}>
                 Cancel submission
+              </button>
+            ) : duplicate ? (
+              <button type="button" className="primary" onClick={resetDraft}>
+                New Report
               </button>
             ) : conflict ? (
               <button

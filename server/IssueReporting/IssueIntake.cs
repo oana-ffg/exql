@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -13,6 +14,7 @@ internal sealed record IssueResult(bool Reported, string? Code = null, string? M
 
 internal sealed class IssueIntake(HttpClient http)
 {
+    private static readonly TimeSpan SolveBudget = TimeSpan.FromMinutes(4.5);
     private sealed record Challenge(string? Token, int? Difficulty, DateTimeOffset? ExpiresAt);
     private sealed record Receipt(bool Ok, Guid ReportId, bool Duplicate);
     private sealed record Failure(string? Error, long? RetryAfterSeconds);
@@ -23,7 +25,6 @@ internal sealed class IssueIntake(HttpClient http)
 
         try
         {
-            var refreshedExpiry = false;
             var retriedChallenge = false;
             while (true)
             {
@@ -31,21 +32,15 @@ internal sealed class IssueIntake(HttpClient http)
                 if (challengeResponse.StatusCode != HttpStatusCode.OK)
                     return await ReadFailureAsync(challengeResponse, ct);
                 var challenge = await challengeResponse.Content.ReadFromJsonAsync<Challenge>(ct);
-                if (challenge is not { Token: { } token, Difficulty: >= 0 and <= 24, ExpiresAt: { } expiresAt }
+                if (challenge is not { Token: { } token, Difficulty: >= 0 and <= 24, ExpiresAt: not null }
                     || string.IsNullOrWhiteSpace(token))
                     return Unavailable();
 
                 // The exact body is checked again after solving, when the final nonce is known.
                 if (report.Serialize(token, "0").Length > IssueReport.MaxBodyBytes) return IssueResult.BodyTooLarge;
-                var nonce = await SolveBeforeExpiryAsync(token, challenge.Difficulty.Value, expiresAt, ct);
-                var body = nonce is null ? null : report.Serialize(token, nonce);
-                if (body is null || DateTimeOffset.UtcNow >= expiresAt)
-                {
-                    if (refreshedExpiry) return ChallengeFailed();
-                    refreshedExpiry = true;
-                    continue;
-                }
-
+                var nonce = await SolveWithinBudgetAsync(token, challenge.Difficulty.Value, ct);
+                if (nonce is null) return ChallengeFailed();
+                var body = report.Serialize(token, nonce);
                 if (body.Length > IssueReport.MaxBodyBytes) return IssueResult.BodyTooLarge;
                 using var content = new ByteArrayContent(body);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -76,14 +71,17 @@ internal sealed class IssueIntake(HttpClient http)
         }
     }
 
-    private static async Task<string?> SolveBeforeExpiryAsync(string token, int difficulty, DateTimeOffset expiresAt, CancellationToken ct)
+    private static async Task<string?> SolveWithinBudgetAsync(string token, int difficulty, CancellationToken ct)
     {
-        // The protocol issues five-minute challenges. Bound our work even if a response gives a later expiry.
-        var remaining = expiresAt - DateTimeOffset.UtcNow;
-        if (remaining <= TimeSpan.Zero) return null;
+        // Leave time to POST within the five-minute lifetime. The server decides whether the challenge is still valid.
+        var started = Stopwatch.GetTimestamp();
         using var solve = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        solve.CancelAfter(remaining < TimeSpan.FromMinutes(5) ? remaining : TimeSpan.FromMinutes(5));
-        try { return await IssueProof.SolveAsync(token, difficulty, solve.Token); }
+        solve.CancelAfter(SolveBudget);
+        try
+        {
+            var nonce = await IssueProof.SolveAsync(token, difficulty, solve.Token);
+            return Stopwatch.GetElapsedTime(started) < SolveBudget ? nonce : null;
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && solve.IsCancellationRequested) { return null; }
     }
 

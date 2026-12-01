@@ -132,9 +132,9 @@ internal static class Program
                                 Process.Start(new ProcessStartInfo("https://github.com/oana-ffg/exql/issues") { UseShellExecute = true });
                                 SendToPage(new { type = "issues-opened", error = (string?)null });
                             }
-                            catch (Exception)
+                            catch (Exception failure)
                             {
-                                SendToPage(new { type = "issues-opened", error = "Could not open GitHub Issues in the default browser." });
+                                SendToPage(new { type = "issues-opened", error = $"Could not open GitHub Issues in the default browser: {failure.Message}" });
                             }
                             break;
                         case "updates.restart":

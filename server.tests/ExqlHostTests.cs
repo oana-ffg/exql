@@ -21,7 +21,8 @@ public sealed class ExqlHostTests : IDisposable
     public async Task StandaloneHostListensOnTheRequestedPort()
     {
         var port = FreePort();
-        await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", port.ToString()]);
+        await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", port.ToString()],
+            issueIntakeHandler: () => new StubIssueIntakeHandler());
 
         await host.StartAsync();
 
@@ -35,7 +36,8 @@ public sealed class ExqlHostTests : IDisposable
         using var occupied = new TcpListener(IPAddress.Loopback, 0);
         occupied.Start();
         var port = ((IPEndPoint)occupied.LocalEndpoint).Port;
-        await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", port.ToString()], desktop: true, "token");
+        await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", port.ToString()],
+            desktop: true, "token", issueIntakeHandler: () => new StubIssueIntakeHandler());
 
         await host.StartAsync();
 
@@ -46,7 +48,8 @@ public sealed class ExqlHostTests : IDisposable
     [Fact]
     public void InvalidPortFailsInsteadOfFallingBackToTheDefault()
     {
-        Assert.Throws<InvalidOperationException>(() => ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", "not-a-port"]));
+        Assert.Throws<InvalidOperationException>(() => ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", "not-a-port"],
+            issueIntakeHandler: () => new StubIssueIntakeHandler()));
     }
 
     [Fact]
@@ -56,7 +59,8 @@ public sealed class ExqlHostTests : IDisposable
         try
         {
             var port = FreePort();
-            await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", port.ToString()]);
+            await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", port.ToString()],
+                issueIntakeHandler: () => new StubIssueIntakeHandler());
             await host.StartAsync();
             var sessions = host.Services.GetRequiredService<Sessions>();
             await sessions.Claim("first");
@@ -94,7 +98,8 @@ public sealed class ExqlHostTests : IDisposable
     public async Task IssueDiagnosticsAreProtectedAndNeverIncludeRequestValues()
     {
         await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory], desktop: true, "test-token",
-            appVersion: "v1.2.3", webViewVersion: () => @"C:\Users\SensitiveAccount\WebView2");
+            appVersion: "v1.2.3", webViewVersion: () => @"C:\Users\SensitiveAccount\WebView2",
+            issueIntakeHandler: () => new StubIssueIntakeHandler());
         await host.StartAsync();
         using var client = new HttpClient { BaseAddress = new(host.Urls.Single()) };
         client.DefaultRequestHeaders.Add("X-Exql-Client", "1");
@@ -117,7 +122,26 @@ public sealed class ExqlHostTests : IDisposable
         using var invalid = await client.PostAsJsonAsync("/api/issue-report",
             new IssueReportRequest(Guid.NewGuid(), null, "Description", null, true, preview with { Text = "Sensitive" }));
         Assert.Equal("invalid_report", (await invalid.Content.ReadFromJsonAsync<IssueResult>())!.Code);
+
+        using var valid = await client.PostAsJsonAsync("/api/issue-report",
+            new IssueReportRequest(Guid.NewGuid(), null, "Description", null, true, preview));
+        var result = await valid.Content.ReadFromJsonAsync<IssueResult>();
+        Assert.Equal("rate_limited", result!.Code);
+        Assert.Equal(321, result.RetryAfterSeconds);
         await host.StopAsync();
+    }
+
+    private sealed class StubIssueIntakeHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("/v1/challenge", request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = JsonContent.Create(new { error = "rate_limited", retryAfterSeconds = 321 })
+            });
+        }
     }
 
     private static bool Retired(Sessions sessions, string id)

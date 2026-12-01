@@ -117,6 +117,12 @@ it("labels the modal and keeps diagnostics off until requested", async () => {
   expect(field<HTMLInputElement>("Include diagnostic logs").checked).toBe(
     false,
   );
+  expect(host.textContent).toContain(
+    "Don't paste SQL queries, connection strings, server/database names, or table data.",
+  );
+  expect(host.textContent).toContain(
+    "ExQL and OS versions are always sent, even with logs off.",
+  );
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
     `${requestUrl}/environment`,
   ]);
@@ -161,7 +167,10 @@ it("previews the exact opted-in text, keeps fallbacks private, and uses the nati
     },
   });
   const external = vi.spyOn(window, "open");
-  await click("Open GitHub Issues");
+  expect(host.textContent).toContain(
+    "GitHub issues are public — don't post queries, connection details, or data.",
+  );
+  await click("Open Public GitHub Issues");
   expect(postMessage).toHaveBeenCalledWith("issues.open");
   expect(external).not.toHaveBeenCalled();
 });
@@ -225,8 +234,39 @@ it("disables retries after 23 hours and keeps the fallback controls", async () =
   );
   expect(button("Retry submission").disabled).toBe(true);
   expect(button("Copy Report").disabled).toBe(false);
-  expect(button("Open GitHub Issues").disabled).toBe(false);
+  expect(button("Open Public GitHub Issues").disabled).toBe(false);
   expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it("keeps exact duplicates terminal and starts a fresh draft for a new report", async () => {
+  submit.mockResolvedValueOnce(
+    Response.json({
+      reported: false,
+      code: "duplicate_report",
+      message: "An identical report was recently submitted.",
+      retryAfterSeconds: 3600,
+    }),
+  );
+  await type("Description", description);
+  await click("Submit report");
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "An identical report was recently submitted.",
+  );
+  expect(host.textContent).not.toContain("Retry submission");
+  await act(async () => {
+    host
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(submit).toHaveBeenCalledTimes(1);
+
+  await click("New Report");
+  expect(field<HTMLTextAreaElement>("Description").value).toBe("");
+  await type("Description", description);
+  expect(button("New Report").disabled).toBe(false);
+  await type("Description", "A different workspace problem.");
+  await click("Submit report");
+  expect(payload(1).reportId).not.toBe(payload(0).reportId);
 });
 
 it("requires an explicit separate report after an ID conflict", async () => {
