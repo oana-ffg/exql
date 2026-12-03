@@ -21,8 +21,7 @@ test("connection colors persist and update open workspaces without reconnecting"
     documents[key] = route.request().postDataJSON();
     return route.fulfill({ status: 204 });
   });
-  // Counts without reading bodies: the last connect can still be in flight when
-  // the test ends. The page fixture closes the sessions these open.
+  // The page fixture reads these responses and closes the sessions they open.
   page.on("response", (response) => {
     if (
       /\/api\/profiles\/[^/]+\/connect$/.test(response.url()) &&
@@ -128,6 +127,12 @@ test("connection colors persist and update open workspaces without reconnecting"
     await page
       .getByRole("button", { name: `Connect to ${name} 1`, exact: true })
       .click();
+    // The new workspace opens beside the restored one once its connect succeeds.
+    // Until then the restored workspace stays visible and already shows the color.
+    await expect(
+      page.getByRole("tab", { name: `${name} 1`, exact: true }),
+    ).toHaveCount(2);
+    await expect.poll(() => colorOf(".connection-tab.active")).toBe(darkRed);
     await expect
       .poll(() => colorOf(".app-shell:not([hidden]) .connection-card"))
       .toBe(darkRed);
