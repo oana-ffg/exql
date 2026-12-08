@@ -238,6 +238,21 @@ test("every action stays reachable when the sidebar leaves main its minimum widt
   await page.keyboard.press("End");
   expect(await widthOf(page.getByRole("main"))).toBe(420);
   expect(await clippedButtons(page)).toEqual([]);
+  await expect(
+    page.getByRole("button", { name: "Next page" }),
+  ).toBeInViewport();
+  await page.getByRole("button", { name: "Add filter" }).click();
+  await page.getByLabel("Filter 1 column").selectOption("Priority");
+  await page.getByLabel("Filter 1 operator").selectOption(">=");
+  await page.getByLabel("Filter 1 value").fill("3");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page.getByRole("tabpanel").locator(".status-bar")).toContainText(
+    "200 rows loaded · 241 matching of 245 total",
+  );
+  expect(await clippedButtons(page)).toEqual([]);
+  await expect(
+    page.getByRole("button", { name: "Next page" }),
+  ).toBeInViewport();
 
   await page
     .getByRole("button", { name: "New query SQL", exact: true })

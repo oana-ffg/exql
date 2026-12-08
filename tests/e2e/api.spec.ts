@@ -145,10 +145,13 @@ test("real catalog, pagination and complete table exports", async () => {
   expect(first.rows).toEqual(expected.slice(0, 200).map(Object.values));
   expect(first.rows).toHaveLength(200);
   expect(first.hasMore).toBe(true);
+  expect([first.total, first.tableTotal]).toEqual([245, 245]);
+  expect(first.countTimedOut).toBe(false);
   const second = await page({ ...tableRequest(), offset: 200 });
   expect(second.rows).toHaveLength(45);
   expect(second.rows).toEqual(expected.slice(200).map(Object.values));
   expect(second.hasMore).toBe(false);
+  expect([second.total, second.tableTotal]).toEqual([245, 245]);
   const json = await api.post(url("/export"), {
     data: { table: tableRequest(), format: "json" },
   });
@@ -159,6 +162,13 @@ test("real catalog, pagination and complete table exports", async () => {
   expect(await csv.text()).toContain("Pagination fixture 240");
   const view = await page(tableRequest("OpenWorkItems"));
   expect(view.columns.every((column) => !column.editable)).toBe(true);
+  expect([view.total, view.tableTotal]).toEqual([3, 3]);
+});
+test("an empty table counts no rows", async () => {
+  await query("CREATE TABLE dbo.EmptyCounts (Id int NOT NULL PRIMARY KEY);");
+  const empty = await page(tableRequest("EmptyCounts"));
+  expect(empty.rows).toEqual([]);
+  expect([empty.total, empty.tableTotal]).toEqual([0, 0]);
 });
 test("AND, OR, NULL, parameterized values and rejected identifiers", async () => {
   const filtered = await page({
@@ -169,6 +179,8 @@ test("AND, OR, NULL, parameterized values and rejected identifiers", async () =>
     ],
   });
   expect(filtered.rows).toHaveLength(1);
+  expect([filtered.total, filtered.tableTotal]).toEqual([1, 245]);
+  expect(filtered.countTimedOut).toBe(false);
   const any = await page({
     ...tableRequest(),
     match: "any",
@@ -178,6 +190,7 @@ test("AND, OR, NULL, parameterized values and rejected identifiers", async () =>
     ],
   });
   expect(any.rows).toHaveLength(2);
+  expect([any.total, any.tableTotal]).toEqual([2, 245]);
   const nulls = await page({
     ...tableRequest(),
     filters: [{ column: "Estimate", operator: "is null", value: "" }],
@@ -188,6 +201,7 @@ test("AND, OR, NULL, parameterized values and rejected identifiers", async () =>
     filters: [{ column: "Title", operator: "contains", value: "%" }],
   });
   expect(escaped.rows).toHaveLength(0);
+  expect([escaped.total, escaped.tableTotal]).toEqual([0, 245]);
   const injection = await page({
     ...tableRequest(),
     filters: [{ column: "Status", operator: "=", value: "Open' OR 1=1--" }],
@@ -780,12 +794,20 @@ test("filtered table exports and query snapshots match independent SQL across pa
     "WorkItems",
     "WHERE Priority>=3 ORDER BY Id DESC",
   );
-  expect((await page(request)).rows).toEqual(
-    expected.slice(0, 200).map(Object.values),
-  );
-  expect((await page({ ...request, offset: 200 })).rows).toEqual(
-    expected.slice(200).map(Object.values),
-  );
+  const first = await page(request);
+  expect(first.rows).toEqual(expected.slice(0, 200).map(Object.values));
+  expect([first.total, first.tableTotal, first.countTimedOut]).toEqual([
+    expected.length,
+    245,
+    false,
+  ]);
+  const second = await page({ ...request, offset: 200 });
+  expect(second.rows).toEqual(expected.slice(200).map(Object.values));
+  expect([second.total, second.tableTotal, second.countTimedOut]).toEqual([
+    expected.length,
+    245,
+    false,
+  ]);
   const typed = (records: Record<string, string | null>[], numeric: string[]) =>
     records.map((row) =>
       Object.fromEntries(

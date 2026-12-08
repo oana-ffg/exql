@@ -31,6 +31,36 @@ export const formatElapsed = (milliseconds: number) =>
   milliseconds < secondsDisplayLimit
     ? `${(milliseconds / 1000).toFixed(2)}s`
     : formatClock(milliseconds);
+export function formatRowCountSummary(
+  loaded: number,
+  total: number | null,
+  tableTotal: number | null | undefined,
+  filtered: boolean,
+  countTimedOut = false,
+) {
+  const summary = `${loaded.toLocaleString()} ${loaded === 1 ? "row" : "rows"} loaded`;
+  if (filtered) {
+    if (total !== null && tableTotal != null)
+      return `${summary} · ${total.toLocaleString()} matching of ${tableTotal.toLocaleString()} total`;
+    // Never label a matching count as the total when the table's own count is unavailable.
+    if (total !== null)
+      return `${summary} · ${total.toLocaleString()} matching${countTimedOut ? " · table count timed out" : ""}`;
+    return `${summary}${countTimedOut ? " · count timed out" : ""}`;
+  }
+  if (total !== null) return `${summary} · ${total.toLocaleString()} total`;
+  return `${summary}${countTimedOut ? " · count timed out" : ""}`;
+}
+export const formatPageRange = (
+  loaded: number,
+  offset: number,
+  total: number | null,
+) => {
+  const start = loaded ? offset + 1 : 0;
+  const end = loaded ? offset + loaded : 0;
+  return `${start.toLocaleString()}–${end.toLocaleString()}${
+    total !== null ? ` of ${total.toLocaleString()}` : ""
+  }`;
+};
 export const quoteIdentifier = (name: string) =>
   `[${name.replaceAll("]", "]]")}]`;
 const csvCell = (value: Cell) =>

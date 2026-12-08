@@ -129,11 +129,13 @@ public static class Database
         return type is null ? name : $"CONVERT({type}, {collated}{(type == "varbinary(max)" ? ", 1" : "")})";
     }
 
-    public static SqlCommand Select(SqlConnection connection, TableRequest request, List<Column> columns, bool paginate)
+    internal const int CountTimeoutSeconds = 15;
+    private const int SqlClientTimeoutNumber = -2;
+
+    // Validates the filters and adds their parameters to the command; returns "" when there are none.
+    private static string BuildWhere(SqlCommand command, TableRequest request, List<Column> columns)
     {
         if (request.Filters.Count > 30 || request.Match is not ("all" or "any")) throw new InputException("Invalid filters.");
-        if (request.Offset < 0 || request.Limit is < 1 or > 500) throw new InputException("Page size must be between 1 and 500.");
-        var command = new SqlCommand { Connection = connection, CommandTimeout = 120 };
         List<string> predicates = [];
         foreach (var filter in request.Filters)
         {
@@ -153,6 +155,13 @@ public static class Database
                 predicates.Add($"{name} {filter.Operator} {Parameter(command, column, value)}");
             }
         }
+        return predicates.Count > 0 ? " WHERE " + string.Join(request.Match == "all" ? " AND " : " OR ", predicates) : "";
+    }
+    public static SqlCommand Select(SqlConnection connection, TableRequest request, List<Column> columns, bool paginate)
+    {
+        if (request.Offset < 0 || request.Limit is < 1 or > 500) throw new InputException("Page size must be between 1 and 500.");
+        var command = new SqlCommand { Connection = connection, CommandTimeout = 120 };
+        var where = BuildWhere(command, request, columns);
         var order = new List<string>();
         if (request.Sort is not null)
         {
@@ -160,8 +169,7 @@ public static class Database
             order.Add(Quote(request.Sort) + (request.Descending ? " DESC" : " ASC"));
         }
         order.AddRange(columns.Where(c => c.PrimaryKey && c.Name != request.Sort).Select(c => Quote(c.Name)));
-        command.CommandText = $"SELECT {string.Join(",", columns.Select(c => Quote(c.Name)))} FROM {Name(request.Schema, request.Table)}";
-        if (predicates.Count > 0) command.CommandText += " WHERE " + string.Join(request.Match == "all" ? " AND " : " OR ", predicates);
+        command.CommandText = $"SELECT {string.Join(",", columns.Select(c => Quote(c.Name)))} FROM {Name(request.Schema, request.Table)}{where}";
         if (paginate || order.Count > 0) command.CommandText += " ORDER BY " + (order.Count > 0 ? string.Join(",", order) : "(SELECT NULL)");
         if (paginate)
         {
@@ -171,17 +179,69 @@ public static class Database
         }
         return command;
     }
+    // Counts the rows the filters match (needMatching) and the whole table or view (needTable). Without filters
+    // they are the same count, so one statement answers both; COUNT_BIG also counts past int's range.
+    internal static SqlCommand? CountCommand(SqlConnection connection, TableRequest request, List<Column> columns, bool needMatching, bool needTable)
+    {
+        if (!needMatching && !needTable) return null;
+        var command = new SqlCommand { Connection = connection, CommandTimeout = CountTimeoutSeconds };
+        var source = Name(request.Schema, request.Table);
+        if (needMatching && request.Filters.Count > 0)
+        {
+            command.CommandText = $"SELECT COUNT_BIG(*) FROM {source}{BuildWhere(command, request, columns)}";
+            if (needTable) command.CommandText += $"; SELECT COUNT_BIG(*) FROM {source}";
+        }
+        else command.CommandText = $"SELECT COUNT_BIG(*) FROM {source}";
+        return command;
+    }
     public static async Task<GridResult> Page(SqlConnection connection, TableRequest request, CancellationToken ct)
     {
         var columns = await Columns(connection, request.Schema, request.Table, ct);
         var foreignKeys = await ForeignKeys(connection, request.Schema, request.Table, ct);
-        await using var command = Select(connection, request, columns, true);
-        await using var reader = await command.ExecuteReaderAsync(ct);
         List<string?[]> rows = [];
-        while (await reader.ReadAsync(ct)) rows.Add(SqlValues.ReadRow(reader));
+        await using (var command = Select(connection, request, columns, true))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct)) rows.Add(SqlValues.ReadRow(reader));
+        }
         var more = rows.Count > request.Limit;
         if (more) rows.RemoveAt(rows.Count - 1);
-        return new(columns, rows, more, ForeignKeys: foreignKeys);
+        // A first page that holds every row already knows the matching count, and without filters the table's too.
+        long? total = request.Offset == 0 && !more ? rows.Count : null;
+        long? tableTotal = request.Filters.Count == 0 ? total : null;
+        var needMatching = total is null;
+        var needTable = tableTotal is null;
+        var countTimedOut = false;
+        // Counts run as separate statements under the connection's default isolation level, so live
+        // concurrent writes can briefly disagree between the page and counts until the next refresh.
+        await using (var countCommand = CountCommand(connection, request, columns, needMatching, needTable))
+        {
+            if (countCommand is not null)
+            {
+                try
+                {
+                    await using var reader = await countCommand.ExecuteReaderAsync(ct);
+                    if (needMatching)
+                    {
+                        total = await ReadCount(reader, advance: false, ct);
+                        if (request.Filters.Count == 0) tableTotal = total;
+                        else tableTotal = await ReadCount(reader, advance: true, ct);
+                    }
+                    else tableTotal = await ReadCount(reader, advance: false, ct);
+                }
+                // A slow count must not cost the user the page they already loaded; the grid shows the count is unavailable.
+                catch (SqlException error) when (error.Number == SqlClientTimeoutNumber && !ct.IsCancellationRequested)
+                {
+                    countTimedOut = true;
+                }
+            }
+        }
+        return new(columns, rows, more, total, tableTotal, foreignKeys, countTimedOut);
+    }
+    private static async Task<long> ReadCount(SqlDataReader reader, bool advance, CancellationToken ct)
+    {
+        if ((advance && !await reader.NextResultAsync(ct)) || !await reader.ReadAsync(ct)) throw new InvalidOperationException("A table page is missing its row count.");
+        return reader.GetInt64(0);
     }
 
     public static async Task Edit(SqlConnection connection, EditRequest request, CancellationToken ct)

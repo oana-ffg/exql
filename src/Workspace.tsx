@@ -44,7 +44,12 @@ import { structureGrid } from "./structure";
 import { TimeoutSelect } from "./TimeoutSelect";
 import type { Pane } from "./paneLayout";
 import { copyText } from "./clipboard";
-import { formatElapsed, resultsText } from "./format";
+import {
+  formatElapsed,
+  formatPageRange,
+  formatRowCountSummary,
+  resultsText,
+} from "./format";
 import type {
   Edit,
   Filter,
@@ -165,6 +170,8 @@ export function Workspace({
     : mode === "table"
       ? (tableRequest?.offset ?? 0)
       : queryOffset;
+  // Counts describe the filters the grid shows, not unapplied edits in the filter bar.
+  const tableFiltered = mode === "table" && !!tableRequest?.filters.length;
   const result = queryResponse?.results[resultIndex];
   const scriptFolder = scriptFolders.folders.find(
     (folder) => folder.id === script?.folderId,
@@ -1004,7 +1011,13 @@ export function Workspace({
                 {showingStructure && data
                   ? `${data.rows.length.toLocaleString()} ${data.rows.length === 1 ? "column" : "columns"}`
                   : data
-                    ? `${data.rows.length.toLocaleString()} rows loaded`
+                    ? formatRowCountSummary(
+                        data.rows.length,
+                        data.total,
+                        data.tableTotal,
+                        tableFiltered,
+                        data.countTimedOut,
+                      )
                     : "Ready"}
                 {elapsed !== null && (
                   <span className="muted">· {formatElapsed(elapsed)}</span>
@@ -1016,11 +1029,7 @@ export function Workspace({
             {data && !showingStructure && (
               <>
                 <span>
-                  {data.rows.length ? offset + 1 : 0}–
-                  {offset + data.rows.length}
-                  {data.total !== null
-                    ? ` of ${data.total.toLocaleString()}`
-                    : ""}
+                  {formatPageRange(data.rows.length, offset, data.total)}
                 </span>
                 <button
                   aria-label="Previous page"

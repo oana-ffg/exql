@@ -403,3 +403,125 @@ it("keeps showing the applied filter when the unfiltered reload after removing i
   ).toBe("row");
   expect(button("Apply filters")).toBeTruthy();
 });
+
+it("shows table and matching row counts for the applied filters, not unapplied ones", async () => {
+  const tableRows = 245;
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/structure"))
+      return response({
+        columns: [
+          {
+            ...page("").columns[0],
+            identity: null,
+            default: null,
+            computed: null,
+            collation: null,
+            properties: [],
+          },
+        ],
+        properties: [],
+      });
+    const { filters, offset } = JSON.parse(init!.body as string);
+    const matching = filters.length ? 1 : tableRows;
+    const loaded = Math.min(200, matching - offset);
+    return response({
+      ...page(""),
+      rows: Array.from({ length: loaded }, (_, i) => [String(offset + i)]),
+      hasMore: offset + loaded < matching,
+      total: matching,
+      tableTotal: tableRows,
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const summary = () =>
+    host.querySelector(".status-bar > div:first-child")!.textContent;
+  const range = () =>
+    host.querySelector(".status-bar > div:last-child > span")!.textContent;
+  await render("");
+  await click("Example");
+  expect(summary()).toContain("200 rows loaded · 245 total");
+  expect(range()).toBe("1–200 of 245");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click(),
+  );
+  expect(summary()).toContain("45 rows loaded · 245 total");
+  expect(range()).toBe("201–245 of 245");
+  await click("Add filter");
+  expect(summary()).toContain("45 rows loaded · 245 total");
+  expect(summary()).not.toContain("matching");
+  await click("Apply filters");
+  expect(summary()).toContain("1 row loaded · 1 matching of 245 total");
+  expect(range()).toBe("1–1 of 1");
+  const views = host.querySelector(".view-switch")!;
+  await click("Structure", views);
+  expect(summary()).toContain("1 column");
+  expect(summary()).not.toContain("loaded");
+  await click("Data", views);
+  expect(summary()).toContain("1 row loaded · 1 matching of 245 total");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Remove filter 1"]')!
+      .click(),
+  );
+  expect(summary()).toContain("200 rows loaded · 245 total");
+  expect(summary()).not.toContain("matching");
+  expect(range()).toBe("1–200 of 245");
+});
+
+it("keeps the loaded page and pagination when counting rows times out", async () => {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/structure"))
+      return response({
+        columns: [
+          {
+            ...page("").columns[0],
+            identity: null,
+            default: null,
+            computed: null,
+            collation: null,
+            properties: [],
+          },
+        ],
+        properties: [],
+      });
+    const { filters } = JSON.parse(init!.body as string);
+    // A filtered first page that holds every match knows its count; only the table's count timed out.
+    return filters.length
+      ? response({
+          ...page(""),
+          rows: [["0"]],
+          hasMore: false,
+          total: 1,
+          tableTotal: null,
+          countTimedOut: true,
+        })
+      : response({
+          ...page(""),
+          rows: Array.from({ length: 200 }, (_, i) => [String(i)]),
+          hasMore: true,
+          total: null,
+          tableTotal: null,
+          countTimedOut: true,
+        });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const summary = () =>
+    host.querySelector(".status-bar > div:first-child")!.textContent;
+  const range = () =>
+    host.querySelector(".status-bar > div:last-child > span")!.textContent;
+  const next = () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!;
+  await render("");
+  await click("Example");
+  expect(summary()).toContain("200 rows loaded · count timed out");
+  expect(range()).toBe("1–200");
+  expect(next().disabled).toBe(false);
+  await click("Add filter");
+  await click("Apply filters");
+  expect(summary()).toContain(
+    "1 row loaded · 1 matching · table count timed out",
+  );
+  expect(summary()).not.toContain("total");
+  expect(range()).toBe("1–1 of 1");
+  expect(next().disabled).toBe(true);
+});

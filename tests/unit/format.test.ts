@@ -3,6 +3,8 @@ import {
   csvRows,
   formatClock,
   formatElapsed,
+  formatPageRange,
+  formatRowCountSummary,
   jsonRows,
   quoteIdentifier,
   querySqlRows,
@@ -199,5 +201,79 @@ describe("run times", () => {
     [3_725_120, "1:02:05"],
   ])("total for %i ms is %s", (milliseconds, expected) => {
     expect(formatElapsed(milliseconds)).toBe(expected);
+  });
+});
+
+describe("row counts", () => {
+  // Counts use the reader's own number formatting.
+  const n = (value: number) => value.toLocaleString();
+  test.each([
+    [0, 0, 0, false, "0 rows loaded · 0 total"],
+    [1, 1, 1, false, "1 row loaded · 1 total"],
+    [200, 245, 245, false, "200 rows loaded · 245 total"],
+    [45, 245, 245, false, "45 rows loaded · 245 total"],
+    [1, 1, 245, true, "1 row loaded · 1 matching of 245 total"],
+    [
+      200,
+      1_500,
+      2_000,
+      true,
+      `200 rows loaded · ${n(1_500)} matching of ${n(2_000)} total`,
+    ],
+    [0, 0, 245, true, "0 rows loaded · 0 matching of 245 total"],
+    [200, 245, 245, true, "200 rows loaded · 245 matching of 245 total"],
+    [200, 1_000, null, false, `200 rows loaded · ${n(1_000)} total`],
+    [200, 1_000, undefined, false, `200 rows loaded · ${n(1_000)} total`],
+    [3, null, null, false, "3 rows loaded"],
+  ])(
+    "%i loaded of %s matching and %s in the table, filtered: %s",
+    (loaded, total, tableTotal, filtered, expected) => {
+      expect(formatRowCountSummary(loaded, total, tableTotal, filtered)).toBe(
+        expected,
+      );
+    },
+  );
+
+  test.each([
+    [200, null, null, false, true, "200 rows loaded · count timed out"],
+    [200, null, null, true, true, "200 rows loaded · count timed out"],
+    [
+      12,
+      12,
+      null,
+      true,
+      true,
+      "12 rows loaded · 12 matching · table count timed out",
+    ],
+    // A matching count is never labelled as the table's total.
+    [12, 12, null, true, false, "12 rows loaded · 12 matching"],
+    [200, 245, 245, false, true, "200 rows loaded · 245 total"],
+  ])(
+    "%i loaded of %s matching and %s in the table, filtered: %s, count timed out: %s",
+    (loaded, total, tableTotal, filtered, countTimedOut, expected) => {
+      expect(
+        formatRowCountSummary(
+          loaded,
+          total,
+          tableTotal,
+          filtered,
+          countTimedOut,
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  test.each([
+    [0, 0, 0, "0–0 of 0"],
+    [0, 200, 199, "0–0 of 199"],
+    [0, 200, null, "0–0"],
+    [1, 0, 1, "1–1 of 1"],
+    [200, 0, 245, "1–200 of 245"],
+    [45, 200, 245, "201–245 of 245"],
+    [0, 0, null, "0–0"],
+    [200, 1_000, 5_000, `${n(1_001)}–${n(1_200)} of ${n(5_000)}`],
+    [3, 1_200, null, `${n(1_201)}–${n(1_203)}`],
+  ])("%i rows at offset %i of %s", (loaded, offset, total, expected) => {
+    expect(formatPageRange(loaded, offset, total)).toBe(expected);
   });
 });
