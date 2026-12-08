@@ -844,16 +844,16 @@ main {
   color: #7a8da7;
 }
 .status-bar {
-  height: 37px;
+  min-height: 37px;
   flex-shrink: 0;
   border-top: 1px solid #2d3847;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 6px 16px;
   font-size: 10px;
   color: #9aabc1;
-  gap: 10px;
+  gap: 6px 10px;
   background: #151e2b;
 }
 .status-bar > div {
@@ -862,6 +862,18 @@ main {
   gap: 8px;
   min-width: 0;
   white-space: nowrap;
+}
+.status-bar > div:first-child {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.status-bar > div:last-child {
+  flex: 0 1000 auto;
+  min-width: auto;
+}
+.status-bar > div:last-child > :not(.keyboard-hint) {
+  flex-shrink: 0;
 }
 .run-timer {
   color: var(--accent);

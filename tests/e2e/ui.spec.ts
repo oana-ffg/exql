@@ -119,6 +119,14 @@ test("context menus support keyboard navigation, dismissal, column sorting and f
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await connect(page);
+  const status = page.getByRole("tabpanel").locator(".status-bar");
+  const range = status.locator("div").last().locator("span").first();
+  const expectUnfilteredCounts = async () => {
+    await expect(status).toContainText("200 rows loaded · 245 total");
+    await expect(status).not.toContainText("matching");
+    await expect(range).toHaveText("1–200 of 245");
+  };
+  await expectUnfilteredCounts();
   const cell = page.locator('[data-cell="0:2"]');
   await cell.click();
   await page.keyboard.press("Shift+F10");
@@ -134,10 +142,15 @@ test("context menus support keyboard navigation, dismissal, column sorting and f
   await expect(page.getByLabel("Filter 1 column")).toHaveValue("Status");
   await expect(page.getByLabel("Filter 1 value")).toHaveValue("In progress");
   await expect(page.locator("tbody tr")).toHaveCount(200);
+  // Counts follow the applied filters, not the draft.
+  await expectUnfilteredCounts();
   await page.getByRole("button", { name: "Apply filters" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(status).toContainText("1 row loaded · 1 matching of 245 total");
+  await expect(range).toHaveText("1–1 of 1");
   await page.getByRole("button", { name: "Remove filter 1" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(200);
+  await expectUnfilteredCounts();
 
   await page
     .getByTitle("Sort by Id", { exact: true })

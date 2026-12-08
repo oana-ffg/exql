@@ -6,7 +6,7 @@
 - Click cells and navigate with the arrow keys, Tab, Home and End. Shift-click or Shift+arrow selects a rectangular range.
 - Hover over row numbers to select rows. Ctrl+A selects the loaded page.
 - Click a column header to sort. Primary keys break ties. Tables without a primary key have no guaranteed order unless you choose a sort column.
-- Tables and query results display 200 rows per page.
+- Tables and query results display 200 rows per page. For a table or view, the status bar also shows how many rows it has in total. If counting a very large table or slow view times out, the page still loads and the status bar says the count timed out.
 - CLR types such as `hierarchyid`, `geometry` and `geography` show their serialized bytes in hexadecimal, as in SSMS. SQL Server 2025 vectors show their values as a JSON array, such as `[1,2.5,-3]`. These columns are read-only. Their values can be copied as text, CSV or JSON and exported, and **is null** and **is not null** filters work on them.
 - Not yet supported for these columns, and failing with an error: other filters, including **Add filter for this value** on a value that is not NULL, and sorting by `geometry`, `geography` or vector columns. `hierarchyid` columns sort in tree order. Copy as SQL writes CLR values as quoted text, which SQL Server does not convert back to a CLR type.
 
@@ -22,7 +22,7 @@
 
 ## Filters
 
-Add column filters, choose all conditions (AND) or any condition (OR), then click **Apply filters**. Filters are drafts until you apply them. Text contains and prefix filters match literal characters, including `%` and `_`.
+Add column filters, choose all conditions (AND) or any condition (OR), then click **Apply filters**. Filters are drafts until you apply them. While filters are applied, the status bar shows both how many rows match and how many the table or view has in total, such as `1 row loaded · 1 matching of 245 total`. Text contains and prefix filters match literal characters, including `%` and `_`.
 
 ## Copying
 

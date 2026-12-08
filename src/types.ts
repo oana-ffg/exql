@@ -21,7 +21,11 @@ export interface GridResult {
   columns: Column[];
   rows: Cell[][];
   hasMore: boolean;
+  // The rows the grid's view matches; tableTotal counts the whole table or view, and only table pages have it.
   total: number | null;
+  tableTotal?: number | null;
+  // A table page loads even when counting its rows times out; the counts it could not finish are null.
+  countTimedOut?: boolean;
   // Only table pages have them; a query result's columns are not tied to a table.
   foreignKeys?: ForeignKey[] | null;
 }

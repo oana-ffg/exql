@@ -12,7 +12,9 @@ public sealed record TableRequest(string Schema, string Table, List<Filter> Filt
     string? Sort = null, bool Descending = false, int Offset = 0, int Limit = 200);
 public sealed record ForeignKeyColumn(string Column, string ReferencedColumn);
 public sealed record ForeignKey(string ReferencedSchema, string ReferencedTable, List<ForeignKeyColumn> Columns);
-public sealed record GridResult(List<Column> Columns, List<string?[]> Rows, bool HasMore, long? Total = null, List<ForeignKey>? ForeignKeys = null);
+// Total counts the rows the view matches; TableTotal counts the whole table or view, and only table pages have it.
+public sealed record GridResult(List<Column> Columns, List<string?[]> Rows, bool HasMore, long? Total = null, long? TableTotal = null,
+    List<ForeignKey>? ForeignKeys = null, bool CountTimedOut = false);
 public sealed record StructureRequest(string Schema, string Table);
 public sealed record ExtendedProperty(string Name, string? Value);
 public sealed record StructureColumn(string Name, string Type, bool Nullable, bool PrimaryKey, string? Identity, string? Default,
