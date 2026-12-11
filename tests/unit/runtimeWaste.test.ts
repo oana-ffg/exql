@@ -95,7 +95,7 @@ function session(id: string): Session {
 }
 
 it("does not render an unchanged grid when unrelated parent state changes", async () => {
-  const data = grid(500, 40);
+  const data = grid();
   const renders = vi.spyOn(data.rows, "map");
   const props = {
     data,
