@@ -105,6 +105,8 @@ The Windows observer uses the built-in .NET SQL client, and SQL-authenticated ru
 - Playwright runs start their own devhost on a free port with fresh settings, so they can run alongside the dev host and each other.
 - Database assertions use an independent SQL client, including exact numeric and date values, committed mutations, rollback, cancellation, exports and executable clipboard SQL.
 - Credential tests create randomly named Windows vault entries and remove them.
+- The read-only permission journey creates a randomly named `ExqlTest_` SQL login that can only read its test database, and drops it afterwards. It is skipped on servers that accept only Windows authentication.
+- Issue reports go to a local fake intake service started by the journeys, which checks the proof of work like the real one. The test host is pointed at it with the development-only `--IssueIntakeUrl` option, so tests never file reports with the real service. The desktop app ignores that option.
 - Workspace-loading regressions intercept workspace responses to check delayed loads and failed-load retries.
 
 ### Packaged app
