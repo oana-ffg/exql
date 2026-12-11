@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 
+const intakePort = process.env.EXQL_TEST_INTAKE_PORT;
+if (!intakePort)
+  throw new Error(
+    "EXQL_TEST_INTAKE_PORT must name the fake issue intake port.",
+  );
 const log = createWriteStream("artifacts/devhost.log", { flags: "a" });
 const child = spawn(
   "dotnet",
@@ -14,6 +19,8 @@ const child = spawn(
     process.env.EXQL_TEST_DATA_DIRECTORY,
     "--DevHostPort",
     process.env.EXQL_TEST_PORT,
+    "--IssueIntakeUrl",
+    `http://127.0.0.1:${intakePort}`,
   ],
   { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
 );

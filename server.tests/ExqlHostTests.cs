@@ -131,10 +131,35 @@ public sealed class ExqlHostTests : IDisposable
         await host.StopAsync();
     }
 
+    [Theory]
+    [InlineData(false, "http://127.0.0.1:9/v1/challenge")]
+    [InlineData(true, "https://issue-intake.firefungames.workers.dev/v1/challenge")]
+    public async Task OnlyTheDevelopmentHostSendsReportsToAConfiguredIntake(bool desktop, string expected)
+    {
+        var intake = new StubIssueIntakeHandler();
+        await using var host = ExqlHost.Build(["--DataDirectory", dataDirectory, "--DevHostPort", FreePort().ToString(),
+                "--IssueIntakeUrl", "http://127.0.0.1:9"],
+            desktop, "test-token", issueIntakeHandler: () => intake);
+        await host.StartAsync();
+        using var client = new HttpClient { BaseAddress = new(host.Urls.Single()) };
+        client.DefaultRequestHeaders.Add("X-Exql-Client", "1");
+        client.DefaultRequestHeaders.Add("X-Exql-Token", "test-token");
+
+        using var response = await client.PostAsJsonAsync("/api/issue-report",
+            new IssueReportRequest(Guid.NewGuid(), null, "Description", null, false, null));
+
+        Assert.Equal("rate_limited", (await response.Content.ReadFromJsonAsync<IssueResult>())!.Code);
+        Assert.Equal([new Uri(expected)], intake.Requests);
+        await host.StopAsync();
+    }
+
     private sealed class StubIssueIntakeHandler : HttpMessageHandler
     {
+        public List<Uri> Requests { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Requests.Add(request.RequestUri!);
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("/v1/challenge", request.RequestUri!.AbsolutePath);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)

@@ -16,6 +16,8 @@ const freePort = () =>
   });
 
 process.env.EXQL_TEST_PORT ??= String(await freePort());
+// The host sends issue reports here, to tests/support/issueIntake.ts, never to the real service.
+process.env.EXQL_TEST_INTAKE_PORT ??= String(await freePort());
 process.env.EXQL_TEST_DATA_DIRECTORY ??= mkdtempSync(
   join(tmpdir(), "exql-host-"),
 );

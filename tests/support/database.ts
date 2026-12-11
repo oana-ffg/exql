@@ -187,3 +187,51 @@ export class DisposableDatabase {
     this.created = false;
   }
 }
+
+/** Whether the server accepts SQL logins, which permission journeys need. */
+export async function sqlLoginsAccepted() {
+  const [{ integratedOnly }] = await rows<{ integratedOnly: number }>(
+    "master",
+    "SELECT CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')) AS integratedOnly",
+  );
+  return integratedOnly === 0;
+}
+
+/** A SQL login that may only read one disposable database. */
+export class DisposableLogin {
+  readonly username = `ExqlTest_${randomUUID().replaceAll("-", "")}`;
+  readonly password = `Exql!${randomUUID()}aB9`;
+  private created = false;
+  async create(database: DisposableDatabase | string) {
+    const name = typeof database === "string" ? database : database.name;
+    if (!/^ExqlTest_[a-f0-9]{32}$/.test(name))
+      throw new Error(`Refusing to grant access to non-test database: ${name}`);
+    await execute(
+      "master",
+      `CREATE LOGIN [${this.username}] WITH PASSWORD = N'${this.password}', CHECK_POLICY = OFF;`,
+    );
+    this.created = true;
+    try {
+      await execute(
+        name,
+        `CREATE USER [${this.username}] FOR LOGIN [${this.username}]; ALTER ROLE db_datareader ADD MEMBER [${this.username}];`,
+      );
+      return this;
+    } catch (error) {
+      await this.dispose();
+      throw error;
+    }
+  }
+  async dispose() {
+    if (!this.created) return;
+    // ExQL's pooled connections keep the login in use, and DROP LOGIN refuses that.
+    await execute(
+      "master",
+      `DECLARE @kill nvarchar(max) = N'';
+SELECT @kill += N'KILL ' + CONVERT(nvarchar(11), session_id) + N';' FROM sys.dm_exec_sessions WHERE login_name = N'${this.username}';
+EXEC (@kill);
+DROP LOGIN [${this.username}];`,
+    );
+    this.created = false;
+  }
+}
