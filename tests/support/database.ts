@@ -1,10 +1,9 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { expect } from "@playwright/test";
 import sql from "mssql";
 import type { Connection } from "../../src/types.ts";
 
@@ -53,31 +52,30 @@ export async function execute(
   command: string,
 ): Promise<string> {
   if (settings.authentication === "windows") {
-    const directory = await mkdtemp(join(tmpdir(), "exql-sql-"));
-    try {
-      const file = join(directory, "command.sql");
-      await writeFile(file, `SET NOCOUNT ON;\n${command}`, "utf8");
-      const { stdout } = await run(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          fileURLToPath(new URL("./sql.ps1", import.meta.url)),
-          "-Server",
-          settings.server,
-          "-Database",
-          database,
-          "-InputFile",
-          file,
-        ],
-        { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 60_000 },
-      );
-      return stdout;
-    } finally {
-      await rm(directory, { recursive: true });
-    }
+    // Sent on stdin, so a disposable login's password never reaches the disk.
+    const pending = run(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        fileURLToPath(new URL("./sql.ps1", import.meta.url)),
+        "-Server",
+        settings.server,
+        "-Database",
+        database,
+      ],
+      { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 60_000 },
+    );
+    let writeError: Error | undefined;
+    pending.child.stdin!.once("error", (error) => (writeError = error));
+    pending.child.stdin!.end(`SET NOCOUNT ON;\n${command}`, "utf8");
+    // An observer that exits early reports its own SQL error here, and the
+    // broken pipe is only a consequence of it.
+    const { stdout } = await pending;
+    if (writeError) throw writeError;
+    return stdout;
   }
   const [server, port] = settings.server.replace(/^tcp:/, "").split(",");
   const pool = await new sql.ConnectionPool({
@@ -184,6 +182,56 @@ export class DisposableDatabase {
       "master",
       `ALTER DATABASE [${this.name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${this.name}];`,
     );
+    this.created = false;
+  }
+}
+
+/** Whether the server accepts SQL logins, which permission journeys need. */
+export async function sqlLoginsAccepted() {
+  const [{ integratedOnly }] = await rows<{ integratedOnly: number }>(
+    "master",
+    "SELECT CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')) AS integratedOnly",
+  );
+  return integratedOnly === 0;
+}
+
+/** A SQL login that may only read one disposable database. */
+export class DisposableLogin {
+  readonly username = `ExqlTest_${randomUUID().replaceAll("-", "")}`;
+  readonly password = `Exql!${randomUUID()}aB9`;
+  private created = false;
+  async create(database: DisposableDatabase | string) {
+    const name = typeof database === "string" ? database : database.name;
+    if (!/^ExqlTest_[a-f0-9]{32}$/.test(name))
+      throw new Error(`Refusing to grant access to non-test database: ${name}`);
+    await execute(
+      "master",
+      `CREATE LOGIN [${this.username}] WITH PASSWORD = N'${this.password}', CHECK_POLICY = OFF;`,
+    );
+    this.created = true;
+    try {
+      await execute(
+        name,
+        `CREATE USER [${this.username}] FOR LOGIN [${this.username}]; ALTER ROLE db_datareader ADD MEMBER [${this.username}];`,
+      );
+      return this;
+    } catch (error) {
+      await this.dispose();
+      throw error;
+    }
+  }
+  async dispose() {
+    if (!this.created) return;
+    // Without pooling, ExQL closes its connections when a request ends. One
+    // that does not end in time would make DROP LOGIN fail, so say so instead.
+    const sessions = `SELECT session_id FROM sys.dm_exec_sessions WHERE login_name = N'${this.username}'`;
+    await expect
+      .poll(() => rows("master", sessions), {
+        message: `${this.username} still has SQL sessions`,
+        timeout: 15_000,
+      })
+      .toEqual([]);
+    await execute("master", `DROP LOGIN [${this.username}];`);
     this.created = false;
   }
 }

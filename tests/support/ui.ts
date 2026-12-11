@@ -1,8 +1,17 @@
 import { expect, type Page } from "@playwright/test";
 import { connectionFor, databaseName } from "./database.ts";
 
-export async function fillConnection(page: Page, database = databaseName) {
+type SqlLogin = { username: string; password: string };
+
+/** Fills the connection dialog, signing in as `login` when one is given. */
+export async function fillConnection(
+  page: Page,
+  database = databaseName,
+  login?: SqlLogin,
+) {
   const connection = connectionFor(database);
+  const credentials =
+    login ?? (connection.authentication === "sql" ? connection : null);
   await page
     .getByRole("textbox", { name: "Server", exact: true })
     .fill(connection.server);
@@ -11,24 +20,28 @@ export async function fillConnection(page: Page, database = databaseName) {
     .fill(database);
   await page
     .getByRole("combobox", { name: "Authentication", exact: true })
-    .selectOption(connection.authentication);
-  if (connection.authentication === "sql") {
+    .selectOption(credentials ? "sql" : "windows");
+  if (credentials) {
     await page
       .getByLabel("Username", { exact: true })
-      .fill(connection.username);
+      .fill(credentials.username);
     await page
       .getByLabel("Password", { exact: true })
-      .fill(connection.password);
+      .fill(credentials.password);
   }
   await page.getByLabel("Trust server certificate (local development)").check();
 }
 
-export async function connect(page: Page, database = databaseName) {
+export async function connect(
+  page: Page,
+  database = databaseName,
+  login?: SqlLogin,
+) {
   await page
     .getByRole("button", { name: "Add connection", exact: true })
     .click();
   await page.getByLabel("Save this connection").uncheck();
-  await fillConnection(page, database);
+  await fillConnection(page, database, login);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("tab", { selected: true })).toContainText(

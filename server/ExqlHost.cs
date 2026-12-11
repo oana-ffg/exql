@@ -22,7 +22,10 @@ public static class ExqlHost
         builder.Services.AddSingleton<ScriptFolders>();
         builder.Services.AddSingleton<TempQueries>();
         builder.Services.AddSingleton<WorkspaceStore>();
-        builder.Services.AddIssueReporting(appVersion, webViewVersion, issueIntakeHandler);
+        // Journeys point the development host at a local fake service. The desktop app always uses the real one.
+        var issueIntake = desktop ? null : builder.Configuration["IssueIntakeUrl"];
+        builder.Services.AddIssueReporting(appVersion, webViewVersion, issueIntakeHandler,
+            issueIntake is null ? IssueIntake.ServiceAddress : new Uri(issueIntake, UriKind.Absolute));
         builder.Environment.WebRootFileProvider = new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "wwwroot");
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         var app = builder.Build();

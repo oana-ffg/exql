@@ -95,7 +95,7 @@ function session(id: string): Session {
 }
 
 it("does not render an unchanged grid when unrelated parent state changes", async () => {
-  const data = grid(500, 40);
+  const data = grid();
   const renders = vi.spyOn(data.rows, "map");
   const props = {
     data,
@@ -204,6 +204,8 @@ it("keeps visible and hidden Workspace grids out of real CodeMirror typing and s
   )!;
   expect(view).toBeTruthy();
   const before = renders.map((render) => render.mock.calls.length);
+  // Both grids rendered, so zero renders below means none were wasted.
+  for (const count of before) expect(count).toBeGreaterThan(0);
   for (let i = 0; i < 12; i++)
     await act(async () =>
       view.dispatch({ changes: { from: view.state.doc.length, insert: "x" } }),

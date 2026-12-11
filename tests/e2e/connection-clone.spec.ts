@@ -13,13 +13,6 @@ test("saved profiles clone from the row menu with a new name and color", async (
   const name = `Clone verification ${Date.now()}`;
   const ids: string[] = [];
   let sessionId: string | undefined;
-  await page.route("**/api/workspace/*", (route) =>
-    route.fulfill(
-      route.request().method() === "GET"
-        ? { json: { value: null } }
-        : { status: 204 },
-    ),
-  );
   try {
     const created = await request.post("/api/profiles", {
       headers,
@@ -119,13 +112,6 @@ for (const authentication of ["sql", "connectionString"]) {
     const headers = { "X-Exql-Client": "1" };
     const name = `Clone credential ${authentication} ${Date.now()}`;
     const ids: string[] = [];
-    await page.route("**/api/workspace/*", (route) =>
-      route.fulfill(
-        route.request().method() === "GET"
-          ? { json: { value: null } }
-          : { status: 204 },
-      ),
-    );
     try {
       const created = await request.post("/api/profiles", {
         headers,

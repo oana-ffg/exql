@@ -14,6 +14,7 @@ internal sealed record IssueResult(bool Reported, string? Code = null, string? M
 
 internal sealed class IssueIntake(HttpClient http)
 {
+    public static Uri ServiceAddress { get; } = new("https://issue-intake.firefungames.workers.dev");
     private static readonly TimeSpan SolveBudget = TimeSpan.FromMinutes(4.5);
     private sealed record Challenge(string? Token, int? Difficulty, DateTimeOffset? ExpiresAt);
     private sealed record Receipt(bool Ok, Guid ReportId, bool Duplicate);

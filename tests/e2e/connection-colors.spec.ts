@@ -10,17 +10,6 @@ test("connection colors persist and update open workspaces without reconnecting"
   const name = `Color verification ${Date.now()}`;
   const ids: string[] = [];
   let connects = 0;
-  const documents: Record<string, unknown> = {
-    scratch: "",
-    library: { folders: [], queries: [] },
-  };
-  await page.route("**/api/workspace/*", (route) => {
-    const key = route.request().url().split("/").at(-1)!;
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { value: documents[key] } });
-    documents[key] = route.request().postDataJSON();
-    return route.fulfill({ status: 204 });
-  });
   // The page fixture reads these responses and closes the sessions they open.
   page.on("response", (response) => {
     if (

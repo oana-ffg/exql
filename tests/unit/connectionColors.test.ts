@@ -16,6 +16,10 @@ describe("connection colors", () => {
     const used = connectionColors.map((option) => option.value.toUpperCase());
     used.push(connectionColors[0].value);
     expect(nextConnectionColor(used)).toBe(connectionColors[1].value);
+    // Case-sensitive counting would see the first preset as unused.
+    expect(nextConnectionColor([connectionColors[0].value.toUpperCase()])).toBe(
+      connectionColors[1].value,
+    );
     expect(nextConnectionColor(["#123456", null, undefined])).toBe(
       connectionColors[0].value,
     );

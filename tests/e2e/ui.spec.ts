@@ -427,11 +427,25 @@ test("query editor, result sets, saved folders and query exports", async ({
     .getByRole("button", { name: "Work item sample", exact: true })
     .click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete saved query…" }).click();
-  await page
-    .locator("summary")
-    .filter({ hasText: folderName })
-    .click({ button: "right" });
+  const savedQuery = page.getByRole("button", {
+    name: "Work item sample",
+    exact: true,
+  });
+  await expect(savedQuery).toHaveCount(0);
+  const folder = page.locator("summary").filter({ hasText: folderName });
+  await folder.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete empty folder" }).click();
+  await expect(folder).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.exqlPendingWrites ?? 0))
+    .toBe(0);
+  await page.reload();
+  await page.getByRole("button", { name: "SQL scripts", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "New query folder", exact: true }),
+  ).toBeVisible();
+  await expect(savedQuery).toHaveCount(0);
+  await expect(folder).toHaveCount(0);
 });
 
 test("copies every result set, beyond the loaded page, as one text block", async ({

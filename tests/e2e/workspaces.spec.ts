@@ -1,29 +1,12 @@
 import { databaseName, DisposableDatabase } from "../support/database";
 import { connect } from "../support/ui";
 import { test, expect } from "../support/fixtures";
-import type { Page } from "@playwright/test";
-
-async function isolatedWorkspace(page: Page) {
-  const documents: Record<string, unknown> = {
-    scratch: "",
-    library: { folders: [], queries: [] },
-  };
-  await page.route("**/api/workspace/*", async (route) => {
-    const key = route.request().url().split("/").at(-1)!;
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { value: documents[key] } });
-    documents[key] = route.request().postDataJSON();
-    return route.fulfill({ status: 204 });
-  });
-  return documents;
-}
 
 test("independent database workspaces preserve edits, run concurrently, and restore drafts", async ({
   page,
   request,
 }) => {
   const other = await new DisposableDatabase().create();
-  await isolatedWorkspace(page);
   const sessions: string[] = [];
   const deleted: string[] = [];
   page.on("response", async (response) => {
@@ -160,7 +143,6 @@ test("independent database workspaces preserve edits, run concurrently, and rest
 test("automatic update checks stay quiet and update notices can be dismissed", async ({
   page,
 }) => {
-  await isolatedWorkspace(page);
   await page.addInitScript(() => {
     const listeners = new Set<(event: unknown) => void>();
     let status = "current";

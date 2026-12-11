@@ -22,9 +22,8 @@ test("linked scripts read current disk content, protect edits, run and unlink wi
     "SELECT 2\r\nAS inner_answer;",
   );
   await writeFile(resolve(directory, "notes.txt"), "Ignored");
-  const documents: Record<string, unknown> = {
-    scratch: "",
-    library: {
+  const library = await request.post("/api/workspace/library", {
+    data: {
       folders: [],
       queries: [
         {
@@ -35,14 +34,8 @@ test("linked scripts read current disk content, protect edits, run and unlink wi
         },
       ],
     },
-  };
-  await page.route("**/api/workspace/*", (route) => {
-    const key = route.request().url().split("/").at(-1)!;
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { value: documents[key] } });
-    documents[key] = route.request().postDataJSON();
-    return route.fulfill({ status: 204 });
   });
+  expect(library.ok(), await library.text()).toBe(true);
   let sessionId: string | undefined;
   let folderId: string | undefined;
   try {
@@ -242,17 +235,6 @@ test("scripts sort by name or newest created and remember the choice", async ({
   await writeFile(resolve(directory, "a-old.sql"), "SELECT 1;");
   await new Promise((done) => setTimeout(done, 50));
   await writeFile(resolve(directory, "z-new.sql"), "SELECT 2;");
-  const documents: Record<string, unknown> = {
-    scratch: "",
-    library: { folders: [], queries: [] },
-  };
-  await page.route("**/api/workspace/*", (route) => {
-    const key = route.request().url().split("/").at(-1)!;
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { value: documents[key] ?? null } });
-    documents[key] = route.request().postDataJSON();
-    return route.fulfill({ status: 204 });
-  });
   const added = await request.post("/api/script-folders", {
     headers,
     data: { path: directory },
@@ -266,6 +248,10 @@ test("scripts sort by name or newest created and remember the choice", async ({
     });
     const names = folder.locator(".script-file .tree-item > span");
     const showScripts = async () => {
+      // The sort is saved in the background; a restart must not outrun it.
+      await expect
+        .poll(() => page.evaluate(() => window.exqlPendingWrites ?? 0))
+        .toBe(0);
       await page.goto("/");
       await panel
         .getByRole("button", { name: "SQL scripts", exact: true })
@@ -281,9 +267,6 @@ test("scripts sort by name or newest created and remember the choice", async ({
       })
       .click();
     await expect(names).toHaveText(["z-new.sql", "a-old.sql"]);
-    await expect
-      .poll(() => (documents.settings as { scriptSort?: string })?.scriptSort)
-      .toBe("created");
 
     await showScripts();
     await expect(names).toHaveText(["z-new.sql", "a-old.sql"]);
@@ -291,9 +274,9 @@ test("scripts sort by name or newest created and remember the choice", async ({
       .getByRole("button", { name: "Sort scripts by name", exact: true })
       .click();
     await expect(names).toHaveText(["a-old.sql", "z-new.sql"]);
-    await expect
-      .poll(() => (documents.settings as { scriptSort?: string })?.scriptSort)
-      .toBe("name");
+
+    await showScripts();
+    await expect(names).toHaveText(["a-old.sql", "z-new.sql"]);
   } finally {
     await request.delete(`/api/script-folders/${id}`, { headers });
   }

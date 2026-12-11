@@ -5,6 +5,7 @@ import {
   type Request,
 } from "@playwright/test";
 import { databaseName, DisposableDatabase } from "./database";
+import { IssueIntake } from "./issueIntake";
 
 export { expect };
 
@@ -24,7 +25,16 @@ export const cancelRunningQueries = (page: Page) =>
         throw error;
     });
 
-export const test = base.extend<{ isolatedDatabase: void }>({
+export const test = base.extend<{
+  isolatedDatabase: void;
+  issueIntake: IssueIntake;
+}>({
+  issueIntake: async ({}, use) => {
+    const intake = new IssueIntake();
+    await intake.reset();
+    await use(intake);
+    expect((await intake.state()).errors).toEqual([]);
+  },
   page: async ({ page, request }, use) => {
     const sessions = new Set<string>();
     const connects: Promise<void>[] = [];

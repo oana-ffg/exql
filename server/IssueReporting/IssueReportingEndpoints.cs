@@ -3,12 +3,12 @@ namespace Exql;
 internal static class IssueReportingEndpoints
 {
     public static void AddIssueReporting(this IServiceCollection services, string? appVersion,
-        Func<string?>? webViewVersion, Func<HttpMessageHandler>? issueIntakeHandler)
+        Func<string?>? webViewVersion, Func<HttpMessageHandler>? issueIntakeHandler, Uri intakeAddress)
     {
         services.AddSingleton(new IssueDiagnostics(appVersion, webViewVersion));
         services.AddHttpClient<IssueIntake>(http =>
         {
-            http.BaseAddress = new Uri("https://issue-intake.firefungames.workers.dev");
+            http.BaseAddress = intakeAddress;
             http.Timeout = TimeSpan.FromSeconds(30);
             http.MaxResponseContentBufferSize = 65_536;
         }).ConfigurePrimaryHttpMessageHandler(issueIntakeHandler ?? (() => new HttpClientHandler
