@@ -1,8 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import sql from "mssql";
@@ -53,31 +51,24 @@ export async function execute(
   command: string,
 ): Promise<string> {
   if (settings.authentication === "windows") {
-    const directory = await mkdtemp(join(tmpdir(), "exql-sql-"));
-    try {
-      const file = join(directory, "command.sql");
-      await writeFile(file, `SET NOCOUNT ON;\n${command}`, "utf8");
-      const { stdout } = await run(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          fileURLToPath(new URL("./sql.ps1", import.meta.url)),
-          "-Server",
-          settings.server,
-          "-Database",
-          database,
-          "-InputFile",
-          file,
-        ],
-        { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 60_000 },
-      );
-      return stdout;
-    } finally {
-      await rm(directory, { recursive: true });
-    }
+    // Sent on stdin, so a disposable login's password never reaches the disk.
+    const pending = run(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        fileURLToPath(new URL("./sql.ps1", import.meta.url)),
+        "-Server",
+        settings.server,
+        "-Database",
+        database,
+      ],
+      { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 60_000 },
+    );
+    pending.child.stdin!.end(`SET NOCOUNT ON;\n${command}`, "utf8");
+    return (await pending).stdout;
   }
   const [server, port] = settings.server.replace(/^tcp:/, "").split(",");
   const pool = await new sql.ConnectionPool({
@@ -224,7 +215,8 @@ export class DisposableLogin {
   }
   async dispose() {
     if (!this.created) return;
-    // ExQL's pooled connections keep the login in use, and DROP LOGIN refuses that.
+    // A failed journey can end with ExQL still running a request as this login,
+    // and DROP LOGIN refuses a login that is in use.
     await execute(
       "master",
       `DECLARE @kill nvarchar(max) = N'';

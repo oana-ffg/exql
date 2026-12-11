@@ -5,7 +5,7 @@ import {
   type Request,
 } from "@playwright/test";
 import { databaseName, DisposableDatabase } from "./database";
-import { FakeIssueIntake } from "./issueIntake";
+import { IssueIntake } from "./issueIntake";
 
 export { expect };
 
@@ -27,19 +27,13 @@ export const cancelRunningQueries = (page: Page) =>
 
 export const test = base.extend<{
   isolatedDatabase: void;
-  issueIntake: FakeIssueIntake;
+  issueIntake: IssueIntake;
 }>({
-  // The test host reports issues to this port (see playwright.config.ts).
   issueIntake: async ({}, use) => {
-    const intake = await new FakeIssueIntake().start(
-      Number(process.env.EXQL_TEST_INTAKE_PORT),
-    );
-    try {
-      await use(intake);
-    } finally {
-      await intake.stop();
-    }
-    expect(intake.errors).toEqual([]);
+    const intake = new IssueIntake();
+    await intake.reset();
+    await use(intake);
+    expect((await intake.state()).errors).toEqual([]);
   },
   page: async ({ page, request }, use) => {
     const sessions = new Set<string>();

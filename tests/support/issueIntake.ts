@@ -1,13 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
+import { expect } from "@playwright/test";
 
 /** The body ExQL posts to the issue intake service's /v1/reports. */
-export type IntakeReport = {
+type IntakeReport = {
   reportId: string;
   challengeToken: string;
   challengeNonce: string;
@@ -21,93 +15,52 @@ export type IntakeReport = {
   logs?: string;
 };
 
-type Failure = { status: number; error: string; retryAfterSeconds?: number };
+type IntakeState = {
+  /** Every request to the service API, as "METHOD /path". */
+  requests: string[];
+  /** Every report posted with a valid proof, including rejected attempts. */
+  attempts: IntakeReport[];
+  /** The reports the service stored. */
+  accepted: IntakeReport[];
+  errors: string[];
+};
 
 /**
- * A local stand-in for the issue intake service, so journeys submit reports
- * through the real host without filing them with the real service. Like that
- * service, it issues proof-of-work challenges and rejects reports without a
- * valid proof.
+ * Drives the fake issue intake service (scripts/ci/fake-issue-intake.mjs)
+ * that the test host sends reports to.
  */
-export class FakeIssueIntake {
-  static readonly difficulty = 8;
-  /** Every report posted with a valid proof, including rejected attempts. */
-  readonly attempts: IntakeReport[] = [];
-  /** The reports the service accepted. */
-  readonly accepted: IntakeReport[] = [];
-  /** Requests the fake could not handle. The fixture fails the journey with them. */
-  readonly errors: Error[] = [];
-  private readonly failures: Failure[] = [];
-  private readonly tokens = new Set<string>();
-  private readonly server: Server = createServer((request, response) => {
-    this.handle(request, response).catch((error: Error) => {
-      this.errors.push(error);
-      response.writeHead(500).end();
-    });
-  });
+export class IssueIntake {
+  private readonly base = `http://127.0.0.1:${process.env.EXQL_TEST_INTAKE_PORT}`;
 
-  /** The next valid report is rejected with this failure instead. */
-  failNextReport(failure: Failure) {
-    this.failures.push(failure);
+  private async control(path: string, body?: unknown) {
+    const response = await fetch(`${this.base}/test/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? null),
+    });
+    expect(response.status, await response.text()).toBe(204);
   }
 
-  async start(port: number) {
-    await new Promise<void>((resolve, reject) => {
-      this.server.once("error", reject);
-      this.server.listen(port, "127.0.0.1", resolve);
-    });
-    return this;
+  reset() {
+    return this.control("reset");
   }
 
-  stop() {
-    return new Promise<void>((resolve, reject) =>
-      this.server.close((error) => (error ? reject(error) : resolve())),
-    );
+  /**
+   * Rejects the next report that has a valid proof. With `afterStoring`, the
+   * service stores the report and only its receipt is lost.
+   */
+  failNextReport(failure: {
+    status: number;
+    error: string;
+    retryAfterSeconds?: number;
+    afterStoring?: boolean;
+  }) {
+    return this.control("fail-next-report", failure);
   }
 
-  private async handle(request: IncomingMessage, response: ServerResponse) {
-    const reply = (status: number, body: unknown, retryAfter?: number) => {
-      response.writeHead(status, {
-        "Content-Type": "application/json",
-        ...(retryAfter ? { "Retry-After": String(retryAfter) } : {}),
-      });
-      response.end(JSON.stringify(body));
-    };
-    if (request.method === "GET" && request.url === "/v1/challenge") {
-      const token = randomUUID();
-      this.tokens.add(token);
-      return reply(200, {
-        token,
-        difficulty: FakeIssueIntake.difficulty,
-        expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
-      });
-    }
-    if (request.method !== "POST" || request.url !== "/v1/reports")
-      return reply(404, { error: "not_found" });
-    if (request.headers["content-type"] !== "application/json")
-      return reply(415, { error: "unsupported_media_type" });
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(chunk as Buffer);
-    const report = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    const proof = createHash("sha256")
-      .update(`${report.challengeToken}:${report.challengeNonce}`)
-      .digest();
-    // Each challenge is single use, and difficulty 8 needs a zero first byte.
-    if (!this.tokens.delete(report.challengeToken) || proof[0] !== 0)
-      return reply(400, { error: "invalid_challenge" });
-    this.attempts.push(report);
-    const failure = this.failures.shift();
-    if (failure)
-      return reply(
-        failure.status,
-        { error: failure.error },
-        failure.retryAfterSeconds,
-      );
-    this.accepted.push(report);
-    return reply(201, {
-      ok: true,
-      reportId: report.reportId,
-      duplicate: false,
-    });
+  async state(): Promise<IntakeState> {
+    const response = await fetch(`${this.base}/test/state`);
+    expect(response.ok, await response.clone().text()).toBe(true);
+    return response.json();
   }
 }

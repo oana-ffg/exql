@@ -16,7 +16,7 @@ const freePort = () =>
   });
 
 process.env.EXQL_TEST_PORT ??= String(await freePort());
-// The host sends issue reports here, to tests/support/issueIntake.ts, never to the real service.
+// The host sends issue reports to the fake intake on this port, never to the real service.
 process.env.EXQL_TEST_INTAKE_PORT ??= String(await freePort());
 process.env.EXQL_TEST_DATA_DIRECTORY ??= mkdtempSync(
   join(tmpdir(), "exql-host-"),
@@ -40,13 +40,23 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  webServer: {
-    command: "node scripts/ci/start-host.mjs",
-    // Wait for this run's own host. A URL check would also accept another
-    // run's host on this port, and these tests would then clear its data.
-    wait: { stdout: /Now listening on:/ },
-    timeout: 120_000,
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+  webServer: [
+    {
+      // Listens before the host starts and for the whole run.
+      command: "node scripts/ci/fake-issue-intake.mjs",
+      wait: { stdout: /Fake issue intake listening/ },
+      timeout: 10_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      command: "node scripts/ci/start-host.mjs",
+      // Wait for this run's own host. A URL check would also accept another
+      // run's host on this port, and these tests would then clear its data.
+      wait: { stdout: /Now listening on:/ },
+      timeout: 120_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  ],
 });

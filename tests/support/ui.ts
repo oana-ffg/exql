@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { connectionFor, databaseName } from "./database.ts";
 
-export type SqlLogin = { username: string; password: string };
+type SqlLogin = { username: string; password: string };
 
 /** Fills the connection dialog, signing in as `login` when one is given. */
 export async function fillConnection(

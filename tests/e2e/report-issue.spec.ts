@@ -1,6 +1,6 @@
 import { test, expect } from "../support/fixtures";
 
-test("a reviewed report with diagnostics reaches the intake service once, through a retry and the fallbacks", async ({
+test("a report whose receipt is lost is resent after the wait and stored once, with the fallbacks on offer", async ({
   page,
   context,
   issueIntake,
@@ -10,10 +10,12 @@ test("a reviewed report with diagnostics reaches the intake service once, throug
   await context.route("https://github.com/**", (route) =>
     route.fulfill({ contentType: "text/html", body: "GitHub Issues" }),
   );
-  issueIntake.failNextReport({
-    status: 503,
-    error: "unavailable",
-    retryAfterSeconds: 1,
+  // The service stores the report, but its receipt never arrives.
+  await issueIntake.failNextReport({
+    status: 502,
+    error: "delivery_failed",
+    retryAfterSeconds: 5,
+    afterStoring: true,
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Report Issue" }).click();
@@ -41,16 +43,21 @@ test("a reviewed report with diagnostics reaches the intake service once, throug
 
   await dialog.getByRole("button", { name: "Submit report" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(
-    "Issue reporting is temporarily unavailable. Try again later.",
+    "The service could not confirm delivery. Try again after the wait.",
   );
+  // The service's Retry-After holds the retry back.
+  const retry = dialog.getByRole("button", { name: "Retry submission" });
+  await expect(retry).toBeDisabled();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Retry available" }),
+  ).toBeVisible();
   await expect(dialog.getByLabel("Description (required)")).toHaveValue(
     description,
   );
-  expect(issueIntake.accepted).toEqual([]);
+  const [stored] = (await issueIntake.state()).accepted;
 
-  // While the service is down, the report can still reach the developers.
+  // Meanwhile, the report can still reach the developers another way.
   await dialog.getByRole("button", { name: "Copy Report" }).click();
-  const [{ reportId }] = issueIntake.attempts;
   await expect
     .poll(async () =>
       (await page.evaluate(() => navigator.clipboard.readText())).replaceAll(
@@ -63,7 +70,7 @@ test("a reviewed report with diagnostics reaches the intake service once, throug
         "Project: exql",
         `Version: ${appVersion}`,
         `OS: ${os}`,
-        `Report ID: ${reportId}`,
+        `Report ID: ${stored.reportId}`,
         `Summary: ${summary}`,
         "",
         description,
@@ -81,15 +88,15 @@ test("a reviewed report with diagnostics reaches the intake service once, throug
   await expect(github).toHaveURL("https://github.com/oana-ffg/exql/issues");
   await github.close();
 
-  // The retry waits out the service's Retry-After and resends the same report.
-  await dialog.getByRole("button", { name: "Retry submission" }).click();
+  await expect(retry).toBeEnabled({ timeout: 10_000 });
+  await retry.click();
   await expect(dialog.getByRole("status")).toHaveText(
     "Your issue report was submitted.",
   );
-  expect(issueIntake.attempts).toHaveLength(2);
-  expect(issueIntake.accepted).toEqual([
+  const intake = await issueIntake.state();
+  expect(intake.accepted).toEqual([
     {
-      reportId,
+      reportId: stored.reportId,
       challengeToken: expect.any(String),
       challengeNonce: expect.any(String),
       project: "exql",
@@ -102,7 +109,17 @@ test("a reviewed report with diagnostics reaches the intake service once, throug
       logs: reviewed,
     },
   ]);
-  expect(issueIntake.attempts[1]).toEqual(issueIntake.accepted[0]);
+  // The resend carried the same report, so the service recognized it.
+  expect(intake.attempts.map(({ reportId }) => reportId)).toEqual([
+    stored.reportId,
+    stored.reportId,
+  ]);
+  expect(intake.requests).toEqual([
+    "GET /v1/challenge",
+    "POST /v1/reports",
+    "GET /v1/challenge",
+    "POST /v1/reports",
+  ]);
 
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toHaveCount(0);
@@ -126,19 +143,20 @@ test("a report the host rejects never leaves the machine and can be corrected", 
   await expect(dialog.getByRole("alert")).toHaveText(
     "Enter one plain email address for replies.",
   );
-  expect(issueIntake.attempts).toEqual([]);
+  expect((await issueIntake.state()).requests).toEqual([]);
 
   await replyTo.fill("reporter@example.test");
   await dialog.getByRole("button", { name: "Submit report" }).click();
   await expect(dialog.getByRole("status")).toHaveText(
     "Your issue report was submitted.",
   );
-  expect(issueIntake.accepted).toMatchObject([
+  const { accepted } = await issueIntake.state();
+  expect(accepted).toMatchObject([
     {
       message: "Export failed.",
       replyTo: "reporter@example.test",
       includeLogs: false,
     },
   ]);
-  expect(issueIntake.accepted[0]).not.toHaveProperty("logs");
+  expect(accepted[0]).not.toHaveProperty("logs");
 });

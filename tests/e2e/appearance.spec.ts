@@ -2,6 +2,7 @@ import { test, expect } from "../support/fixtures";
 
 test("uses saved connection names and contains long metadata at narrow window sizes", async ({
   page,
+  request,
 }) => {
   const database = "ReportingWarehouse_".repeat(18);
   const server = `tcp:${"long-server-name-".repeat(8)}.database.windows.net,1433`;
@@ -25,17 +26,10 @@ test("uses saved connection names and contains long metadata at narrow window si
       trustServerCertificate: false,
     },
   }));
-  const documents: Record<string, unknown> = {
-    scratch: [{ id: "existing", name: `${database} · ${server}`, sql: "" }],
-    library: { folders: [], queries: [] },
-  };
-  await page.route("**/api/workspace/*", (route) => {
-    const key = route.request().url().split("/").at(-1)!;
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { value: documents[key] } });
-    documents[key] = route.request().postDataJSON();
-    return route.fulfill({ status: 204 });
+  const scratch = await request.post("/api/workspace/scratch", {
+    data: [{ id: "existing", name: `${database} · ${server}`, sql: "" }],
   });
+  expect(scratch.ok(), await scratch.text()).toBe(true);
   await page.route("**/api/profiles", (route) =>
     route.fulfill({ json: profiles }),
   );
