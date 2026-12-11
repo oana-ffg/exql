@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { expect } from "@playwright/test";
 import sql from "mssql";
 import type { Connection } from "../../src/types.ts";
 
@@ -67,8 +68,14 @@ export async function execute(
       ],
       { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 60_000 },
     );
+    let writeError: Error | undefined;
+    pending.child.stdin!.once("error", (error) => (writeError = error));
     pending.child.stdin!.end(`SET NOCOUNT ON;\n${command}`, "utf8");
-    return (await pending).stdout;
+    // An observer that exits early reports its own SQL error here, and the
+    // broken pipe is only a consequence of it.
+    const { stdout } = await pending;
+    if (writeError) throw writeError;
+    return stdout;
   }
   const [server, port] = settings.server.replace(/^tcp:/, "").split(",");
   const pool = await new sql.ConnectionPool({
@@ -215,15 +222,16 @@ export class DisposableLogin {
   }
   async dispose() {
     if (!this.created) return;
-    // A failed journey can end with ExQL still running a request as this login,
-    // and DROP LOGIN refuses a login that is in use.
-    await execute(
-      "master",
-      `DECLARE @kill nvarchar(max) = N'';
-SELECT @kill += N'KILL ' + CONVERT(nvarchar(11), session_id) + N';' FROM sys.dm_exec_sessions WHERE login_name = N'${this.username}';
-EXEC (@kill);
-DROP LOGIN [${this.username}];`,
-    );
+    // Without pooling, ExQL closes its connections when a request ends. One
+    // that does not end in time would make DROP LOGIN fail, so say so instead.
+    const sessions = `SELECT session_id FROM sys.dm_exec_sessions WHERE login_name = N'${this.username}'`;
+    await expect
+      .poll(() => rows("master", sessions), {
+        message: `${this.username} still has SQL sessions`,
+        timeout: 15_000,
+      })
+      .toEqual([]);
+    await execute("master", `DROP LOGIN [${this.username}];`);
     this.created = false;
   }
 }

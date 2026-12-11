@@ -41,7 +41,20 @@ test("a report whose receipt is lost is resent after the wait and stored once, w
     /^ExQL version: (.+)\nOS: (.+?)(?:\n|$)/,
   )!;
 
+  const submitted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/issue-report") &&
+      response.request().method() === "POST",
+  );
   await dialog.getByRole("button", { name: "Submit report" }).click();
+  // The host passes the service's Retry-After on to the dialog.
+  expect(await (await submitted).json()).toEqual({
+    reported: false,
+    code: "delivery_failed",
+    message:
+      "The service could not confirm delivery. Try again after the wait.",
+    retryAfterSeconds: 5,
+  });
   await expect(dialog.getByRole("alert")).toHaveText(
     "The service could not confirm delivery. Try again after the wait.",
   );

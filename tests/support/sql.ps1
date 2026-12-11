@@ -12,14 +12,16 @@ $builder['Encrypt'] = $true
 $builder['TrustServerCertificate'] = $true
 $builder['Connect Timeout'] = 10
 $builder['Application Name'] = 'ExQL independent test observer'
+# Commands arrive on stdin, so credentials in them never touch the disk. Read
+# them before connecting, so a failed connection cannot break the sender's pipe.
+$stdin = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.UTF8Encoding]::new($false))
+try { $sql = $stdin.ReadToEnd() } finally { $stdin.Dispose() }
 $connection = [System.Data.SqlClient.SqlConnection]::new($builder.ConnectionString)
 try {
     $connection.Open()
     $command = $connection.CreateCommand()
     $command.CommandTimeout = 60
-    # Commands arrive on stdin, so credentials in them never touch the disk.
-    $stdin = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.UTF8Encoding]::new($false))
-    try { $command.CommandText = $stdin.ReadToEnd() } finally { $stdin.Dispose() }
+    $command.CommandText = $sql
     $reader = $command.ExecuteReader()
     try {
         do {
