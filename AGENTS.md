@@ -1,5 +1,7 @@
 # ExQL
 
+Implement and test ExQL on **Loki** (Windows, which has local SQL Server) rather than on the Mac.
+
 When Oana asks for a feature change:
 
 1. Implement it and add tests.
