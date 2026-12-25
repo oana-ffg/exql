@@ -8,26 +8,13 @@ namespace Exql;
 public static class SqlValues
 {
     private static readonly HashSet<string> NumericTypes = ["bigint", "int", "smallint", "tinyint", "decimal", "numeric", "money", "smallmoney", "float", "real"];
-    internal readonly record struct ColumnMetadata(bool IsClr, string Type);
-
-    // Column metadata is constant for a result set; reading GetColumnSchema() per cell would
-    // reallocate the schema collection for every column on every row.
-    internal static ColumnMetadata[] Describe(SqlDataReader reader)
-    {
-        var schema = reader.GetColumnSchema();
-        var columns = new ColumnMetadata[reader.FieldCount];
-        for (var i = 0; i < columns.Length; i++)
-            columns[i] = new(schema[i].UdtAssemblyQualifiedName is not null, reader.GetDataTypeName(i));
-        return columns;
-    }
-
-    internal static string? Read(SqlDataReader reader, int index, ColumnMetadata column)
+    public static string? Read(SqlDataReader reader, int index)
     {
         if (reader.IsDBNull(index)) return null;
         // CLR values such as hierarchyid and geography show their serialized bytes, as in SSMS. Reading them
         // as objects would need the Microsoft.SqlServer.Types assembly, which ExQL does not ship.
-        if (column.IsClr) return Hex(reader.GetSqlBytes(index).Value);
-        var type = column.Type;
+        if (reader.GetColumnSchema()[index].UdtAssemblyQualifiedName is not null) return Hex(reader.GetSqlBytes(index).Value);
+        var type = reader.GetDataTypeName(index);
         if (type is "decimal" or "numeric") return reader.GetSqlDecimal(index).ToString();
         // A vector's value object has no readable text of its own; its string is the JSON array SQL Server accepts.
         if (type == "vector") return reader.GetString(index);
@@ -51,12 +38,7 @@ public static class SqlValues
         "datetime" or "smalldatetime" => "yyyy-MM-ddTHH:mm:ss.fff",
         _ => "yyyy-MM-ddTHH:mm:ss.fffffff",
     }, CultureInfo.InvariantCulture);
-    internal static string?[] ReadRow(SqlDataReader reader, ReadOnlySpan<ColumnMetadata> columns)
-    {
-        var row = new string?[columns.Length];
-        for (var i = 0; i < columns.Length; i++) row[i] = Read(reader, i, columns[i]);
-        return row;
-    }
+    public static string?[] ReadRow(SqlDataReader reader) => Enumerable.Range(0, reader.FieldCount).Select(i => Read(reader, i)).ToArray();
     public static void WriteJsonRow(Utf8JsonWriter writer, List<Column> columns, string?[] row)
     {
         writer.WriteStartObject();

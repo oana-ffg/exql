@@ -158,10 +158,7 @@ test("dragging saved connections reorders them within their folder", async ({
   await expect(page.getByRole("alert")).toContainText(
     "Could not save the new order: Disk is full",
   );
-  expect(await profileNames(page)).toEqual([
-    "Charlie",
-    "Bravo",
-    "Alpha",
-    "Delta",
-  ]);
+  await expect
+    .poll(() => profileNames(page))
+    .toEqual(["Charlie", "Bravo", "Alpha", "Delta"]);
 });
