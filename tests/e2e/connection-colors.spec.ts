@@ -18,12 +18,18 @@ test("connection colors persist and update open workspaces without reconnecting"
     )
       connects++;
   });
-  const colorOf = (selector: string) =>
+  const css = (selector: string, property: string) =>
     page
       .locator(selector)
-      .evaluate((element) =>
-        getComputedStyle(element).getPropertyValue("--connection-color").trim(),
+      .evaluate(
+        (element, property) =>
+          getComputedStyle(element).getPropertyValue(property).trim(),
+        property,
       );
+  const colorOf = (selector: string) => css(selector, "--connection-color");
+  const toolbarBorder = () => css(".app-toolbar", "border-bottom-color");
+  const activeTabBorder = () =>
+    css(".connection-tab.active", "border-left-color");
   try {
     for (const [index, color] of ["#89b4fa", "#ef8d8d"].entries()) {
       const response = await request.post("/api/profiles", {
@@ -61,8 +67,12 @@ test("connection colors persist and update open workspaces without reconnecting"
       }
     }
     await expect.poll(() => colorOf(".connection-tab.active")).toBe("#ef8d8d");
+    await expect.poll(toolbarBorder).toBe("rgb(239, 141, 141)");
+    expect(await activeTabBorder()).toBe("rgb(239, 141, 141)");
     await page.getByRole("tab", { name: `${name} 1`, exact: true }).click();
     await expect.poll(() => colorOf(".connection-tab.active")).toBe("#89b4fa");
+    await expect.poll(toolbarBorder).toBe("rgb(137, 180, 250)");
+    expect(await activeTabBorder()).toBe("rgb(137, 180, 250)");
     await page.getByRole("tabpanel").locator(".connection-card").click();
     await page
       .getByRole("button", { name: `Connect to ${name} 1`, exact: true })
@@ -88,6 +98,8 @@ test("connection colors persist and update open workspaces without reconnecting"
       (option) => option.name === "Dark red",
     )!.value;
     await expect.poll(() => colorOf(".connection-tab.active")).toBe(darkRed);
+    await expect.poll(toolbarBorder).toBe("rgb(189, 69, 69)");
+    expect(await activeTabBorder()).toBe("rgb(189, 69, 69)");
     await expect
       .poll(() => colorOf(".app-shell:not([hidden]) .connection-card"))
       .toBe(darkRed);
@@ -122,6 +134,8 @@ test("connection colors persist and update open workspaces without reconnecting"
       page.getByRole("tab", { name: `${name} 1`, exact: true }),
     ).toHaveCount(2);
     await expect.poll(() => colorOf(".connection-tab.active")).toBe(darkRed);
+    await expect.poll(toolbarBorder).toBe("rgb(189, 69, 69)");
+    expect(await activeTabBorder()).toBe("rgb(189, 69, 69)");
     await expect
       .poll(() => colorOf(".app-shell:not([hidden]) .connection-card"))
       .toBe(darkRed);

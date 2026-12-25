@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -142,6 +143,38 @@ public sealed class ScriptFoldersTests : IDisposable
         {
             security.RemoveAccessRule(deny);
             locked.SetAccessControl(security);
+        }
+    }
+
+    [Fact]
+    public void SkipsAndRefusesJunctionSubfolders()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var outside = Directory.CreateDirectory(Path.Combine(root, "Outside")).FullName;
+        File.WriteAllText(Path.Combine(outside, "escaped.sql"), "SELECT 99;");
+        File.WriteAllText(Path.Combine(scripts, "open.sql"), "SELECT 1;");
+        var junction = Path.Combine(scripts, "Linked");
+        using var mklink = Process.Start(new ProcessStartInfo("cmd.exe")
+        {
+            ArgumentList = { "/d", "/c", "mklink", "/J", junction, outside },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        })!;
+        mklink.WaitForExit();
+        Assert.Equal(0, mklink.ExitCode);
+        try
+        {
+            var folder = store.Add(scripts);
+            var listing = store.Scripts(folder.Id);
+            Assert.Equal(["open.sql"], listing.Scripts.Select(file => file.Path));
+            var error = Assert.Throws<InputException>(() => store.Read(folder.Id, "Linked/escaped.sql"));
+            Assert.Equal(400, error.Status);
+            Assert.Contains("junctions", error.Message);
+        }
+        finally
+        {
+            if (Directory.Exists(junction)) Directory.Delete(junction);
         }
     }
 }

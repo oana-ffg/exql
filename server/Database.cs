@@ -202,7 +202,8 @@ public static class Database
         await using (var command = Select(connection, request, columns, true))
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
-            while (await reader.ReadAsync(ct)) rows.Add(SqlValues.ReadRow(reader));
+            var metadata = SqlValues.Describe(reader);
+            while (await reader.ReadAsync(ct)) rows.Add(SqlValues.ReadRow(reader, metadata));
         }
         var more = rows.Count > request.Limit;
         if (more) rows.RemoveAt(rows.Count - 1);

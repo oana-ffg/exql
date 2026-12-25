@@ -172,7 +172,8 @@ public static class QueryStore
     }
     public static async IAsyncEnumerable<string?[]> ReadRows(SqlDataReader reader, [EnumeratorCancellation] CancellationToken ct)
     {
-        while (await reader.ReadAsync(ct)) yield return SqlValues.ReadRow(reader);
+        var metadata = SqlValues.Describe(reader);
+        while (await reader.ReadAsync(ct)) yield return SqlValues.ReadRow(reader, metadata);
     }
     public static async Task Export(HttpResponse response, string format, List<Column> columns, IAsyncEnumerable<string?[]> rows, CancellationToken ct)
     {

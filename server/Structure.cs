@@ -59,9 +59,10 @@ public static class Structure
             }
             var byId = columns.ToDictionary(column => column.Id, column => column.Column);
             await reader.NextResultAsync(ct);
+            var propertyValue = SqlValues.Describe(reader)[2];
             while (await reader.ReadAsync(ct))
             {
-                var property = new ExtendedProperty(reader.GetString(1), SqlValues.Read(reader, 2));
+                var property = new ExtendedProperty(reader.GetString(1), SqlValues.Read(reader, 2, propertyValue));
                 var minor = reader.GetInt32(0);
                 if (minor == 0) properties.Add(property);
                 else byId[minor].Properties.Add(property);
